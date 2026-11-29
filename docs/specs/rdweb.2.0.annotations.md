@@ -1,27 +1,32 @@
 # 2.0 Annotations
 
-An RDCore.Web application declares its endpoints with comment annotations. `'@Controller` makes a module a controller; `'@HttpGet` and `'@HttpPost`
-make a procedure of a controller an endpoint, and `'@FromBody` names the parameter a `POST` request's body binds to. `'@KeptMachine` keeps a machine
-for each key of a controller, and `'@NewMachine` makes it. They follow the comment annotation syntax of
+An RDCore.Web application declares its endpoints with comment annotations. `'@Controller` makes a module a controller; `'@HttpGet`, `'@HttpPost` and
+the annotations of the other HTTP methods make a procedure of a controller an endpoint, and `'@FromBody` names the parameter a request's body binds
+to. `'@KeptMachine` keeps a machine for each key of a controller, and `'@NewMachine` makes it. `'@Service` declares a service,
+`'@ControllerFactory` names the function that makes a controller, and `'@Authorize` and `'@AllowAnonymous` say who may reach it. They follow the
+comment annotation syntax of
 [**RD-VBAL §3.0.1.1** Comment Annotations Syntax](https://rubberduck-vba.github.io/RDCore/specs/rd-vbal.3.0.1.token-semantics.html#3011-comment-annotations-syntax):
 to VBA they are comments, so an annotated module compiles as it is.
 
-[`RDWebEndpointReader`](xref:RDCore.Web.Endpoints.RDWebEndpointReader) reads a module's endpoints from the annotations of its parse.
+[`RDWebEndpointReader`](xref:RDCore.Web.Endpoints.RDWebEndpointReader) reads a module's endpoints from the annotations of its parse, or those of every
+module of a program.
 
 The RDWeb extension declares these annotations in its manifest, with a description of each one and of its argument in English and French: the platform
 knows them, and where each one is legal, without starting the extension.
-
-> [!NOTE]
-> **Not implemented.** The RDCore.Web host reads no module: it maps no endpoint.
 
 |Annotation|Kind|Written|Argument|
 |---|---|---|---|
 |`'@Controller`|Module annotation|In the module's declarations section, or above the header of a block (`Module Name`, `Class Name`) in a file of blocks.|The controller's route ([§3.1](rdweb.3.0.routes.md#31-controller-routes)). Optional.|
 |`'@HttpGet`|Member annotation|Immediately above the procedure.|The endpoint's route ([§3.2](rdweb.3.0.routes.md#32-endpoint-routes)). Optional.|
 |`'@HttpPost`|Member annotation|Immediately above the procedure.|The endpoint's route. Optional.|
+|`'@HttpPut`, `'@HttpPatch`, `'@HttpDelete`, `'@HttpHead`, `'@HttpOptions`|Member annotation|Immediately above the procedure.|The endpoint's route. Optional ([§2.3](#other-http-methods)).|
 |`'@FromBody`|Member annotation|Immediately above the procedure, with its HTTP method annotations.|The body parameter's name ([§2.4](#24-frombody)).|
 |`'@KeptMachine`|Module annotation|With `'@Controller`.|The route parameter whose value is the machine's key ([§2.5](#25-keptmachine)).|
 |`'@NewMachine`|Member annotation|Immediately above the procedure, with its HTTP method annotations.|None ([§2.6](#26-newmachine)).|
+|`'@Service`|Module annotation|In the declarations section of a class module.|The service's name, then its lifetime. Both optional ([§2.7](#27-service)).|
+|`'@ControllerFactory`|Module annotation|In the declarations section of a controller class module with a default instance.|The factory's name ([§2.8](#28-controllerfactory)).|
+|`'@Authorize`|Module or member annotation|With `'@Controller`, or immediately above the procedure.|A policy's name. Optional ([§2.9](#29-authorize-and-allowanonymous)).|
+|`'@AllowAnonymous`|Module or member annotation|With `'@Controller`, or immediately above the procedure.|None ([§2.9](#29-authorize-and-allowanonymous)).|
 
 Annotation names are compared without regard to case, as RD-VBA names are: `'@httpget` is `'@HttpGet`. A `'@Controller` below the first procedure of a
 module is not in its declarations section, and does not make it a controller.
@@ -66,15 +71,16 @@ The argument is a string literal: the route that prefixes the routes of the modu
 
 A class module with a default instance (`Attribute VB_PredeclaredId = True`,
 [**MS-VBAL §5.2.4.1.2** Default Instance Variables Static Semantics](https://learn.microsoft.com/openspecs/microsoft_general_purpose_programming_languages/ms-vbal/189fb41b-cc3a-4999-a6d2-ba89f72d2870))
-whose procedures serve endpoints is an error: `Read` throws `RDWebEndpointException`, whose message names the module. A default instance never handles a
-request. A controller is a class module whose `VB_PredeclaredId` is `False`, or a standard module.
+is a controller as any class module is. Its default instance runs only its factory, `Create` or the public `Function` that `'@ControllerFactory` names
+([§2.8](#28-controllerfactory)), and each request's procedure runs on the object the factory returns ([§7.3](rdweb.7.0.hosting.md#73-the-request-dispatch)).
+A controller is a standard module or a class module, with a default instance or without.
 
 ### Implementation
 
 |Type or member|Role|
 |---|---|
 |[`RDWebAnnotations.Controller`](xref:RDCore.Web.Endpoints.RDWebAnnotations.Controller)|The annotation's name.|
-|[`RDWebEndpointReader.Read`](xref:RDCore.Web.Endpoints.RDWebEndpointReader.Read*)|Refuses a controller with a default instance.|
+|[`RDWebEndpointReader.Read`](xref:RDCore.Web.Endpoints.RDWebEndpointReader.Read*)|Reads the endpoints of a controller module, with a default instance or without.|
 |[`RDWebEndpoint.FromAnnotation`](xref:RDCore.Web.Endpoints.RDWebEndpoint.FromAnnotation*)|Takes the argument as `controllerRoute`; `null` when the annotation writes none.|
 
 ---
@@ -139,6 +145,33 @@ A `POST` request whose path matches the endpoint's route runs the procedure. A r
 |[`RDWebAnnotations.HttpMethodOf`](xref:RDCore.Web.Endpoints.RDWebAnnotations.HttpMethodOf*)|`POST` for `HttpPost`, without regard to case.|
 |[`RDWebEndpoint.BodyParameter`](xref:RDCore.Web.Endpoints.RDWebEndpoint.BodyParameter)|The parameter the body binds to.|
 
+### Other HTTP Methods
+
+```vb
+'@HttpPut("{id}")
+'@HttpPatch("{id}")
+'@HttpDelete("{id}")
+'@HttpHead("{id}")
+'@HttpOptions
+```
+
+Each annotation declares an endpoint for its HTTP method, as `'@HttpPost` does for `POST`: its argument is the optional route, a procedure may have
+several, and a request of another method on the route answers `405 Method Not Allowed`. They differ in the body they bind.
+
+|Annotation|Method|Body parameter|
+|---|---|---|
+|`'@HttpPut`|`PUT`|As a `POST`'s: the one `'@FromBody` names, else the first parameter the route does not bind.|
+|`'@HttpPatch`|`PATCH`|As a `POST`'s.|
+|`'@HttpDelete`|`DELETE`|The one `'@FromBody` names; none without it.|
+|`'@HttpHead`|`HEAD`|None. The response has the status and headers of the procedure's, and no body.|
+|`'@HttpOptions`|`OPTIONS`|None.|
+
+|Type or member|Role|
+|---|---|
+|[`RDWebAnnotations.HttpPut`](xref:RDCore.Web.Endpoints.RDWebAnnotations.HttpPut), [`HttpPatch`](xref:RDCore.Web.Endpoints.RDWebAnnotations.HttpPatch), [`HttpDelete`](xref:RDCore.Web.Endpoints.RDWebAnnotations.HttpDelete), [`HttpHead`](xref:RDCore.Web.Endpoints.RDWebAnnotations.HttpHead), [`HttpOptions`](xref:RDCore.Web.Endpoints.RDWebAnnotations.HttpOptions)|The annotations' names.|
+|[`RDWebAnnotations.BindsBody`](xref:RDCore.Web.Endpoints.RDWebAnnotations.BindsBody*)|Whether a method binds a body: `POST`, `PUT`, `PATCH` and `DELETE`.|
+|[`RDWebAnnotations.BindsBodyImplicitly`](xref:RDCore.Web.Endpoints.RDWebAnnotations.BindsBodyImplicitly*)|Whether it binds one without `'@FromBody`: `POST`, `PUT` and `PATCH`.|
+
 ---
 ## 2.4 `'@FromBody`
 
@@ -158,12 +191,12 @@ The argument is a string literal: the name of a parameter of the procedure. The 
 
 |Case|Effect|
 |---|---|
-|A `POST` endpoint|The body binds to the parameter named, matched without regard to case and written as the procedure spells it. The other parameters the route does not bind are bound from the query string.|
-|A `GET` endpoint|None: a `GET` has no body, whatever `'@FromBody` names.|
-|A `POST` whose name is not a parameter of the procedure|An error: `FromAnnotation` throws `RDWebEndpointException`, whose message names the parameter, the module and the procedure.|
-|A `POST` whose name is a parameter the route binds|The same error.|
+|A `POST`, `PUT`, `PATCH` or `DELETE` endpoint|The body binds to the parameter named, matched without regard to case and written as the procedure spells it. The other parameters the route does not bind are bound from the query string.|
+|A `GET`, `HEAD` or `OPTIONS` endpoint|None: it binds no body, whatever `'@FromBody` names.|
+|A name that is not a parameter of the procedure|An error: `FromAnnotation` throws `RDWebEndpointException`, whose message names the parameter, the module and the procedure.|
+|A name that is a parameter the route binds|The same error.|
 
-A `POST` with no `'@FromBody` still binds its body, to the first parameter the route does not bind. Diagnostic
+A `POST`, a `PUT` or a `PATCH` with no `'@FromBody` still binds its body, to the first parameter the route does not bind; a `DELETE` binds none. Diagnostic
 [RDW00001](../diagnostics/rdw00001.md) reports it, with a quick fix that adds the annotation, and [RDW00002](../diagnostics/rdw00002.md) reports each
 further parameter that neither the route nor the body binds.
 
@@ -231,6 +264,99 @@ key has. A `'@NewMachine` in a controller without `'@KeptMachine` is an error: `
 |[`RDWebEndpoint.MakesMachine`](xref:RDCore.Web.Endpoints.RDWebEndpoint.MakesMachine)|Whether a request makes its key's machine.|
 
 ---
+## 2.7 `'@Service`
+
+### Syntax
+
+```vb
+'@Service
+'@Service("IOrderRepository")
+'@Service("IClock", "Singleton")
+```
+
+The arguments are string literals: the service's name, then its lifetime.
+
+### Static Semantics
+
+A class module with `'@Service` is a service: a parameter of a factory, a filter or another service whose declared type is the service's name is given
+an object of the class ([§7.3](rdweb.7.0.hosting.md#73-the-request-dispatch)).
+
+|Argument|Meaning|
+|---|---|
+|Name|The type a parameter declares to be given the service. The class is that type, or names it in an `Implements` statement ([**MS-VBAL §5.2.4.2** Implements Directive](https://learn.microsoft.com/openspecs/microsoft_general_purpose_programming_languages/ms-vbal/da526020-9b41-44a6-a5f3-47a7ac255a9e)). Without it, the class's own name.|
+|Lifetime|`Scoped` (one object per request), `Transient` (one for each parameter that needs it) or `Singleton` (one per machine), in any case. Without it, `Scoped`.|
+
+The object is a `New` one, or, for a class with a default instance, the one its `Create` function returns, run on the default instance. Names are compared
+without regard to case (**MS-VBAL §3.3.5** Identifier Tokens).
+`Read` throws `RDWebServiceException` for a `'@Service` that is not in a class module, a lifetime that is none of these, or a class that is not the type
+its name is and does not implement it. Two classes that declare one name are [RDW00005](../diagnostics/rdw00005.md). A registration that `Program.Run`
+makes of the same name wins over the class ([§7.3](rdweb.7.0.hosting.md#73-the-request-dispatch)).
+
+### Implementation
+
+|Type or member|Role|
+|---|---|
+|[`RDWebAnnotations.Service`](xref:RDCore.Web.Endpoints.RDWebAnnotations.Service)|The annotation's name.|
+|[`RDWebServiceReader`](xref:RDCore.Web.Services.RDWebServiceReader)|Reads the service a class declares, and the services of a program, each name once.|
+|[`RDWebService`](xref:RDCore.Web.Services.RDWebService)|A service: its name, its lifetime and its class.|
+
+---
+## 2.8 `'@ControllerFactory`
+
+### Syntax
+
+```vb
+'@Controller("api/orders")
+'@ControllerFactory("Create")
+Option Explicit
+```
+
+The argument is a string literal: the name of a public `Function` of the class.
+
+### Static Semantics
+
+The factory of a controller class with a default instance makes the object that runs each request's procedure. It runs on the default instance, and each
+of its parameters is given a service ([§7.3](rdweb.7.0.hosting.md#73-the-request-dispatch)). Without `'@ControllerFactory`, the factory is the class's
+`Create` function. A factory that the class does not have is a startup error. A factory parameter that is not of an object type is
+[RDW00006](../diagnostics/rdw00006.md). The annotation does nothing on a class without a default instance, whose object is a `New` one.
+
+### Implementation
+
+|Type or member|Role|
+|---|---|
+|[`RDWebAnnotations.ControllerFactory`](xref:RDCore.Web.Endpoints.RDWebAnnotations.ControllerFactory)|The annotation's name.|
+|[`RDWebServiceReader.DefaultFactory`](xref:RDCore.Web.Services.RDWebServiceReader.DefaultFactory)|`Create`: the factory when no annotation names another.|
+
+---
+## 2.9 `'@Authorize` and `'@AllowAnonymous`
+
+### Syntax
+
+```vb
+'@Authorize
+'@Authorize("Admins")
+'@AllowAnonymous
+```
+
+`'@Authorize` takes an optional string literal, the name of a policy that `Program.Run` adds. `'@AllowAnonymous` takes no argument.
+
+### Static Semantics
+
+`'@Authorize` lets only a signed-in user reach the controller or the action, and its policy, when it names one, is one the user must meet.
+`'@AllowAnonymous` lets any request reach the controller or the action, even when the controller has `'@Authorize`.
+
+> [!NOTE]
+> **Not implemented.** RDCore.Web signs no user in. A program with `'@Authorize`, or whose `Program.Run` adds an authentication scheme or a policy, is a
+> startup error, and the host serves nothing of it ([§7.3](rdweb.7.0.hosting.md#73-the-request-dispatch)).
+
+### Implementation
+
+|Type or member|Role|
+|---|---|
+|[`RDWebAnnotations.Authorize`](xref:RDCore.Web.Endpoints.RDWebAnnotations.Authorize)|The annotation's name.|
+|[`RDWebAnnotations.AllowAnonymous`](xref:RDCore.Web.Endpoints.RDWebAnnotations.AllowAnonymous)|The annotation's name.|
+
+---
 ## Other annotations
 
 An annotation of any other name declares no endpoint: `FromAnnotation` returns `null` for it, and a procedure with only such annotations is not served.
@@ -249,18 +375,24 @@ An annotation of any other name declares no endpoint: `FromAnnotation` returns `
 |---|---|
 |`'@HttpGet` serves `GET`, on the controller's route and its own|`RDWebEndpointTests.AnHttpGetAnnotation_ServesTheProcedureForGet_OnTheControllersRouteAndItsOwn`|
 |`'@HttpPost` serves `POST`|`RDWebEndpointTests.AnHttpPostAnnotation_ServesTheProcedureForPost`|
+|`'@HttpPut`, `'@HttpPatch`, `'@HttpDelete`, `'@HttpHead` and `'@HttpOptions` serve their methods|`RDWebEndpointTests.EachRestVerbsAnnotation_ServesTheProcedureForItsMethod_OnItsRoute`|
+|A request of each method runs the controller's action, with the body its method binds, and its value is the response|`RDWebHostDispatchTests.ARequestOfEachVerb_RunsTheControllersActionOfItsAnnotation_WithTheBodyItBinds_AndItsValueIsTheResponse`, and in RD-VBA, from a composed project: `RDWebHostedControllerTests.EachVerbsAction_RunsInRDVBA_WithTheBodyItsVerbBinds_AndItsValueIsTheResponse`, `RDWebHostedControllerTests.AHeadOfAnAction_RunsIt_AndAnswersItsStatusWithNoBody`|
 |Names are compared without regard to case|`RDWebEndpointTests.AnAnnotationName_IsComparedWithoutRegardToCase`|
 |Another annotation declares no endpoint|`RDWebEndpointTests.AnAnnotationOfNoHttpMethod_DeclaresNoEndpoint`|
-|The body parameter of a `POST`; none for a `GET`|`RDWebEndpointTests.ThePostBody_BindsTheFirstParameterTheRouteDoesNotBind`, `RDWebEndpointTests.APostWhoseRouteBindsEveryParameter_HasNoBodyParameter`, `RDWebEndpointTests.AGet_HasNoBodyParameter`|
+|The body parameter of a `POST`, a `PUT` and a `PATCH`; none for a `GET`, a `HEAD`, an `OPTIONS`, or a `DELETE` without `'@FromBody`|`RDWebEndpointTests.ThePostBody_BindsTheFirstParameterTheRouteDoesNotBind`, `RDWebEndpointTests.APutOrPatchBody_BindsTheFirstParameterTheRouteDoesNotBind_AsAPostsDoes`, `RDWebEndpointTests.APostWhoseRouteBindsEveryParameter_HasNoBodyParameter`, `RDWebEndpointTests.AGetDeleteHeadOrOptions_WithNoFromBody_HasNoBodyParameter`|
 |Another method answers `405` and runs nothing|`RDWebEndpointsHostingTests.AnEndpoint_ServesOnlyItsOwnMethod`|
-|`'@FromBody` names the body parameter of a `POST`; a `GET` binds none|`RDWebEndpointTests.ThePostBody_BindsTheParameterFromBodyNames_InTheSpellingOfTheProcedure`, `RDWebEndpointTests.AGet_BindsNoBody_WhateverFromBodyNames`, `RDWebEndpointReaderTests.AFromBodyAnnotationOfAProcedure_NamesTheBodyParameterOfItsPost_AndItsGetBindsNone`|
-|A `'@FromBody` the `POST` cannot bind is an error|`RDWebEndpointTests.AFromBodyParameterThePostCannotBind_IsAnEndpointException_NamingIt`|
+|`'@FromBody` names the body parameter of a `POST`, a `PUT`, a `PATCH` and a `DELETE`; a `GET`, a `HEAD` and an `OPTIONS` bind none|`RDWebEndpointTests.TheBody_BindsTheParameterFromBodyNames_InTheSpellingOfTheProcedure`, `RDWebEndpointTests.AGetHeadOrOptions_BindsNoBody_WhateverFromBodyNames`, `RDWebEndpointReaderTests.AFromBodyAnnotationOfAProcedure_NamesTheBodyParameterOfItsPost_AndItsGetBindsNone`|
+|A `'@FromBody` the request cannot bind is an error|`RDWebEndpointTests.AFromBodyParameterTheRequestCannotBind_IsAnEndpointException_NamingIt`|
 |The body binds the parameter `'@FromBody` names; the query string binds the others|`RDWebEndpointsHostingTests.APostedJsonBody_BindsTheParameterFromBodyNames_AndTheQueryStringStillBindsTheOthers`|
 |A module is read: a controller's procedures are its endpoints|`RDWebEndpointReaderTests.AnHttpGetProcedureOfAController_IsAnEndpoint_OnTheControllersRouteAndItsOwn`, `RDWebEndpointReaderTests.AModuleThatIsNoController_DeclaresNoEndpoint`|
-|A controller with a default instance is an error; a predeclared class that is not a controller is not|`RDWebEndpointReaderTests.AControllerWithADefaultInstance_IsAnEndpointException_ThatNamesTheModule`, `RDWebEndpointReaderTests.AControllerWhosePredeclaredIdIsFalse_ServesItsEndpoints`, `RDWebEndpointReaderTests.AClassWithADefaultInstanceThatIsNoController_DeclaresNoEndpoint_AndIsNoError`|
+|A controller serves its endpoints with a default instance or without; a predeclared class that is not a controller declares none|`RDWebEndpointReaderTests.AController_ServesItsEndpoints_WhetherOrNotItHasADefaultInstance`, `RDWebEndpointReaderTests.AClassWithADefaultInstanceThatIsNoController_DeclaresNoEndpoint_AndIsNoError`|
 |`'@Controller` only in the declarations section, or above a block's header|`RDWebEndpointReaderTests.AControllerAnnotationAfterTheFirstProcedure_DoesNotMakeTheModuleAController`, `RDWebEndpointReaderTests.InAFileOfBlocks_AControllerAnnotationAboveABlocksHeader_MakesThatBlocksModuleAController`|
 |Only a public `Sub` or `Function` serves an endpoint|`RDWebEndpointReaderTests.AProcedureThatIsNotPublic_ServesNoEndpoint`, `RDWebEndpointReaderTests.AProcedureWithAnImplicitAccessModifier_IsPublic_AndASubServesAnEndpointToo`|
 |One endpoint per HTTP method annotation, in the order written|`RDWebEndpointReaderTests.EachHttpMethodAnnotationOfAProcedure_IsAnEndpoint_InTheOrderWritten_AndOtherAnnotationsAreNone`|
 |`'@KeptMachine` keys each endpoint of its controller; `'@NewMachine` marks only its own|`RDWebEndpointReaderTests.AKeptMachineAnnotationOfAController_KeysEachOfItsEndpoints_AndNewMachineMakesTheMachineOnlyWhereItIsWritten`, `RDWebEndpointReaderTests.AControllerWithoutKeptMachine_KeysNoEndpoint`, `RDWebEndpointTests.AnEndpointThatMakesTheMachine_SaysSo`|
 |The key need not be a parameter of the procedure, and binds one of its name|`RDWebEndpointTests.TheMachinesKey_NeedNotBeAParameterOfTheProcedure_AndThePostBodyBindsTheFirstParameterAfterIt`, `RDWebEndpointTests.TheMachinesKey_BindsTheProcedureParameterOfItsName_WhenTheProcedureHasOne`, `RDWebEndpointTests.AnotherRouteParameterOfAKeptMachinesEndpoint_StillNamesAParameterOfTheProcedure`|
 |A key the route lacks, or `'@NewMachine` without `'@KeptMachine`, is an error|`RDWebEndpointTests.AMachinesKeyThatIsNoParameterOfTheRoute_IsAnEndpointException_NamingIt`, `RDWebEndpointTests.AnEndpointThatMakesAMachine_WithNoKeyToMakeItFor_IsAnEndpointException`, `RDWebEndpointReaderTests.NewMachineInAControllerWithoutKeptMachine_IsAnEndpointException`|
+|A class with `'@Service` is a scoped service of its own name; the first argument is its name, the second its lifetime, in any case|`RDWebServiceReaderTests.AClassWithAServiceAnnotation_IsAScopedService_OfItsOwnName`, `RDWebServiceReaderTests.AServicesName_IsItsFirstArgument_AnInterfaceTheClassImplements`, `RDWebServiceReaderTests.AServicesLifetime_IsItsSecondArgument_InAnyCase`, `RDWebServiceReaderTests.AServicesName_IsComparedWithoutRegardToCase`|
+|A lifetime that is none of the three, a type the class does not implement, or a `'@Service` in a standard module is an error|`RDWebServiceReaderTests.AnUnknownLifetime_IsAServiceException_ThatNamesTheClassAndTheLifetime`, `RDWebServiceReaderTests.AServiceNamedForATypeTheClassDoesNotImplement_IsAServiceException_ThatNamesTheClassAndTheType`, `RDWebServiceReaderTests.AServiceAnnotationInAStandardModule_IsAServiceException_ThatNamesTheModule`|
+|A service of a class with a default instance is made by its factory|`RDWebServiceReaderTests.AServiceIsMadeByItsFactory_OnlyWhenItsClassHasADefaultInstance`|
+|Two classes of one service name are an error; distinct names are kept in order|`RDWebServiceReaderTests.TwoClassesOfOneServiceName_InAnyCase_AreAServiceException_ThatNamesBothClassesAndTheName`, `RDWebServiceReaderTests.ServicesOfDistinctNames_AreKept_InTheOrderTheyAreGiven`|

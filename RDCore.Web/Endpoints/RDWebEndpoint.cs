@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing.Patterns;
+using RDCore.SDK.Model.AST;
 using System.Collections.Immutable;
 using System.Globalization;
 
@@ -11,7 +12,8 @@ namespace RDCore.Web.Endpoints;
 public sealed record class RDWebEndpoint
 {
     private RDWebEndpoint(string httpMethod, string route, string moduleName, string procedureName, ImmutableArray<string> parameters,
-        ImmutableArray<string> routeParameters, string? bodyParameter, string? keptMachineKey, bool makesMachine)
+        ImmutableArray<string> routeParameters, string? bodyParameter, string? keptMachineKey, bool makesMachine, ImmutableArray<string> contextParameters,
+        bool returnsValue)
     {
         HttpMethod = httpMethod;
         Route = route;
@@ -22,6 +24,8 @@ public sealed record class RDWebEndpoint
         BodyParameter = bodyParameter;
         KeptMachineKey = keptMachineKey;
         MakesMachine = makesMachine;
+        ContextParameters = contextParameters;
+        ReturnsValue = returnsValue;
     }
 
     /// <summary>
@@ -72,6 +76,35 @@ public sealed record class RDWebEndpoint
     public bool MakesMachine { get; }
 
     /// <summary>
+    /// The parameters declared <c>As RDWeb.RequestContext</c>, which are given the request's context, in the order <see cref="Parameters"/> declares them.
+    /// Neither the route, the query string nor the body binds them.
+    /// </summary>
+    public ImmutableArray<string> ContextParameters { get; }
+
+    /// <summary>
+    /// Whether the procedure is a <c>Function</c>, whose value is the response's body; a <c>Sub</c>'s request is answered <c>204</c>.
+    /// </summary>
+    public bool ReturnsValue { get; }
+
+    /// <summary>
+    /// Whether the procedure is a <c>Function</c> declared <c>As RDWeb.Result</c>, whose status and body are the response's when the request is
+    /// dispatched; any other value is a <c>200</c>'s body.
+    /// </summary>
+    public bool ReturnsResult { get; init; }
+
+    /// <summary>
+    /// The procedure's description: the text of its <c>'@Description</c> annotation or of its <c>VB_Description</c> attribute
+    /// (<see cref="DocStrings.GetMemberDescription"/>); <see langword="null"/> for a procedure that has none.
+    /// </summary>
+    public string? Description { get; init; }
+
+    /// <summary>
+    /// The controller module's description: the text of its <c>'@ModuleDescription</c> annotation or of its <c>VB_Description</c> attribute
+    /// (<see cref="DocStrings.GetModuleDescription"/>); <see langword="null"/> for a module that has none.
+    /// </summary>
+    public string? ControllerDescription { get; init; }
+
+    /// <summary>
     /// The endpoint a member annotation of a controller module declares.
     /// </summary>
     /// <param name="moduleName">The name of the controller module.</param>
@@ -97,6 +130,11 @@ public sealed record class RDWebEndpoint
     /// machine of the pool.
     /// </param>
     /// <param name="makesMachine">Whether the procedure has a <c>'@NewMachine</c> annotation: a request makes the machine of its key.</param>
+    /// <param name="contextParameters">
+    /// The parameters declared <c>As RDWeb.RequestContext</c> (<see cref="ContextParameters"/>), which the route, the query and the body do not bind;
+    /// none when it is <see langword="null"/>.
+    /// </param>
+    /// <param name="returnsValue">Whether the procedure is a <c>Function</c> (<see cref="ReturnsValue"/>).</param>
     /// <returns>The endpoint; <see langword="null"/> when the annotation is not one of an HTTP method (<see cref="RDWebAnnotations.HttpMethodOf"/>).</returns>
     /// <exception cref="RDWebEndpointException">
     /// The route is not a valid route template, or it names a route parameter that is neither a parameter of the procedure nor the machine's key; for a
@@ -105,12 +143,18 @@ public sealed record class RDWebEndpoint
     /// <see langword="null"/>.
     /// </exception>
     public static RDWebEndpoint? FromAnnotation(string moduleName, string? controllerRoute, string procedureName, IReadOnlyList<string> parameters,
-        string annotationName, string? route, string? bodyParameter = null, string? keptMachineKey = null, bool makesMachine = false)
+        string annotationName, string? route, string? bodyParameter = null, string? keptMachineKey = null, bool makesMachine = false,
+        IReadOnlyList<string>? contextParameters = null, bool returnsValue = true)
     {
         if (RDWebAnnotations.HttpMethodOf(annotationName) is not { } method)
         {
             return null;
         }
+
+        // the route, the query and the body bind the parameters the request's context does not.
+        var context = contextParameters?.ToImmutableArray() ?? [];
+        var all = parameters;
+        parameters = [.. all.Where(parameter => !context.Contains(parameter, StringComparer.OrdinalIgnoreCase))];
 
         if (makesMachine && keptMachineKey is null)
         {
@@ -153,10 +197,12 @@ public sealed record class RDWebEndpoint
         }
 
         var routeParameters = parameters.Where(bound.Contains).ToImmutableArray();
-        var body = method != HttpMethods.Post ? null
-            : bodyParameter is null ? parameters.FirstOrDefault(parameter => !bound.Contains(parameter))
-            : ExplicitBody(bodyParameter);
-        return new RDWebEndpoint(method, template, moduleName, procedureName, [.. parameters], routeParameters, body, keptMachineKey, makesMachine);
+        var body = !RDWebAnnotations.BindsBody(method) ? null
+            : bodyParameter is not null ? ExplicitBody(bodyParameter)
+            : RDWebAnnotations.BindsBodyImplicitly(method) ? parameters.FirstOrDefault(parameter => !bound.Contains(parameter))
+            : null;
+        return new RDWebEndpoint(method, template, moduleName, procedureName, [.. all], routeParameters, body, keptMachineKey, makesMachine, context,
+            returnsValue);
 
         // the machine's key names a machine, and binds to a parameter only where the procedure declares one.
         bool IsMachineKey(string name) => keptMachineKey is not null && string.Equals(name, keptMachineKey, StringComparison.OrdinalIgnoreCase);

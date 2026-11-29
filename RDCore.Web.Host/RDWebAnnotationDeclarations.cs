@@ -26,23 +26,43 @@ internal sealed class RDWebAnnotationDeclarations : IAnnotationDeclarations
             Parameters = [Required("Key")],
         },
         // a procedure serves an endpoint for each of its HTTP method annotations, so each may be written more than once, with another route.
-        new()
-        {
-            Name = RDWebAnnotations.HttpGet, Targets = AnnotationTargets.Member, ModuleKinds = ControllerModules, Repeats = true,
-            Parameters = [Optional("Route")],
-        },
-        new()
-        {
-            Name = RDWebAnnotations.HttpPost, Targets = AnnotationTargets.Member, ModuleKinds = ControllerModules, Repeats = true,
-            Parameters = [Optional("Route")],
-        },
+        HttpMethod(RDWebAnnotations.HttpGet),
+        HttpMethod(RDWebAnnotations.HttpPost),
+        HttpMethod(RDWebAnnotations.HttpPut),
+        HttpMethod(RDWebAnnotations.HttpPatch),
+        HttpMethod(RDWebAnnotations.HttpDelete),
+        HttpMethod(RDWebAnnotations.HttpHead),
+        HttpMethod(RDWebAnnotations.HttpOptions),
         new()
         {
             Name = RDWebAnnotations.FromBody, Targets = AnnotationTargets.Member, ModuleKinds = ControllerModules,
             Parameters = [Required("Parameter")],
         },
         new() { Name = RDWebAnnotations.NewMachine, Targets = AnnotationTargets.Member, ModuleKinds = ControllerModules },
+        // who may reach a controller, or one of its actions.
+        new()
+        {
+            Name = RDWebAnnotations.Authorize, Targets = AnnotationTargets.Module | AnnotationTargets.Member, ModuleKinds = ControllerModules,
+            Parameters = [Optional("Policy")],
+        },
+        new() { Name = RDWebAnnotations.AllowAnonymous, Targets = AnnotationTargets.Module | AnnotationTargets.Member, ModuleKinds = ControllerModules },
+        // a factory runs on a default instance, and a service is an object: both are of a class module only.
+        new()
+        {
+            Name = RDWebAnnotations.ControllerFactory, Targets = AnnotationTargets.Module, ModuleKinds = AnnotationModuleKinds.Class,
+            Parameters = [Required("Factory")],
+        },
+        new()
+        {
+            Name = RDWebAnnotations.Service, Targets = AnnotationTargets.Module, ModuleKinds = AnnotationModuleKinds.Class,
+            Parameters = [Optional("Name"), Optional("Lifetime")],
+        },
     ];
+
+    private static AnnotationDeclaration HttpMethod(string name) => new()
+    {
+        Name = name, Targets = AnnotationTargets.Member, ModuleKinds = ControllerModules, Repeats = true, Parameters = [Optional("Route")],
+    };
 
     private static AnnotationParameter Required(string name) => new() { Name = name, Takes = AnnotationArgumentKind.Text };
 

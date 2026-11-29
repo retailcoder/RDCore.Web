@@ -1,0 +1,167 @@
+using Microsoft.AspNetCore.Builder;
+using RDCore.Web.Host;
+using RDCore.Web.Tests.Hosting;
+using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace RDCore.Web.Tests.Host;
+
+/// <summary>
+/// RD-VBA controllers served by the host: the composition <c>rdc compose</c> wrote from <c>library/RDWebHosted</c>, loaded as the host loads any, and each
+/// request run by the RD-VBA runtime on a machine of the program. <c>OrdersController</c> is a class with a default instance, made by its <c>Create</c>.
+/// </summary>
+[TestClass]
+public sealed class RDWebHostedControllerTests
+{
+    // Fixtures/Compose-Fixtures.ps1 rewrites it from the project's source.
+    private static readonly string Composition = Path.Combine(AppContext.BaseDirectory, "Fixtures", "RDWebHosted.rdcomposition");
+
+    private static RDWebHostApplication s_host = null!;
+    private static RunningApplication s_app = null!;
+
+    public TestContext TestContext { get; set; } = null!;
+
+    [ClassInitialize]
+    public static async Task StartAsync(TestContext context)
+    {
+        s_host = await RDWebHostApplication.CreateAsync(
+            new WebApplicationOptions
+            {
+                Args = ["--RDWeb:Composition", Composition, "--RDWeb:OpenApi", "true"],
+                ContentRootPath = AppContext.BaseDirectory,
+                EnvironmentName = "Production",
+            },
+            context.CancellationToken);
+        s_host.Application.Urls.Add("http://127.0.0.1:0");
+        s_app = await RunningApplication.StartAsync(s_host.Application, _ => { }, context.CancellationToken);
+    }
+
+    [ClassCleanup]
+    public static async Task StopAsync()
+    {
+        await s_app.DisposeAsync();
+        await s_host.DisposeAsync();
+    }
+
+    private async Task<(HttpStatusCode Status, string? MediaType, string Body)> SendAsync(HttpMethod method, string path, string? json = null)
+    {
+        using var message = new HttpRequestMessage(method, path);
+        if (json is not null)
+        {
+            message.Content = new StringContent(json, Encoding.UTF8, "application/json");
+        }
+
+        using var response = await s_app.Client.SendAsync(message, TestContext.CancellationToken);
+        return (response.StatusCode, response.Content.Headers.ContentType?.MediaType, await response.Content.ReadAsStringAsync(TestContext.CancellationToken));
+    }
+
+    [TestMethod]
+    [DataRow("api/orders/7?format=long", "\"order 70 (long)\"")]
+    [DataRow("api/orders/7", "\"order 70 (short)\"")]
+    public async Task AGetAction_RunsInRDVBA_WithItsRouteAndQueryArguments_AndItsValueIsTheResponse(string path, string expected)
+    {
+        var (status, mediaType, body) = await SendAsync(HttpMethod.Get, path);
+
+        Assert.AreEqual(HttpStatusCode.OK, status);
+        Assert.AreEqual("application/json", mediaType);
+        Assert.AreEqual(expected, body, "GetOrder multiplies the route's id by 10, and an Optional parameter the query string does not give has its default");
+    }
+
+    [TestMethod]
+    [DataRow("api/orders/7/lines", 3)]
+    [DataRow("api/orders/7/lines?twice=true", 6)]
+    public async Task APostAction_RunsInRDVBA_WithItsBodyAsAnObjectOfItsClass_AndTheObjectItReturnsIsTheResponse(string path, int quantity)
+    {
+        var (status, mediaType, body) = await SendAsync(HttpMethod.Post, path, """{ "Item": "duck", "Quantity": 3 }""");
+
+        Assert.AreEqual(HttpStatusCode.OK, status);
+        Assert.AreEqual("application/json", mediaType);
+        var line = JsonNode.Parse(body)!.AsObject();
+        Assert.AreEqual("duck on order 7", (string?)line["Item"]);
+        Assert.AreEqual(quantity, (int?)line["Quantity"]);
+    }
+
+    // each REST verb's action, given a body wherever the request can carry one: the body is the line where the verb binds it, and binds nothing where it
+    // does not (a DELETE without '@FromBody), so RemoveOrder's reason keeps its default.
+    [TestMethod]
+    [DataRow("PUT", "api/orders/7/lines/2", """{"Item":"duck at 2 on order 7","Quantity":3}""")]
+    [DataRow("PATCH", "api/orders/7/lines/2", """{"Item":"duck patched on order 7","Quantity":5}""")]
+    [DataRow("DELETE", "api/orders/7", "\"removed 7 (none)\"")]
+    [DataRow("DELETE", "api/orders/7?reason=late", "\"removed 7 (late)\"")]
+    [DataRow("DELETE", "api/orders/7/lines", "\"removed duck from order 7\"")]
+    [DataRow("OPTIONS", "api/orders/7", "\"order 70 (short)\"")]
+    public async Task EachVerbsAction_RunsInRDVBA_WithTheBodyItsVerbBinds_AndItsValueIsTheResponse(string method, string path, string expected)
+    {
+        var (status, mediaType, body) = await SendAsync(new HttpMethod(method), path, """{ "Item": "duck", "Quantity": 3 }""");
+
+        Assert.AreEqual(HttpStatusCode.OK, status);
+        Assert.AreEqual("application/json", mediaType);
+        Assert.IsTrue(JsonNode.DeepEquals(JsonNode.Parse(expected), JsonNode.Parse(body)), $"{method} {path}: {body}");
+    }
+
+    [TestMethod]
+    public async Task TheOpenApiDocument_HasAnOperationForEachVerbOfTheProject_AndItsSwaggerPageIsServed()
+    {
+        var (status, _, body) = await SendAsync(HttpMethod.Get, "openapi/v1.json");
+
+        Assert.AreEqual(HttpStatusCode.OK, status);
+        var paths = JsonNode.Parse(body)!["paths"]!.AsObject();
+        CollectionAssert.AreEquivalent(new[] { "get", "head", "options", "delete" }, paths["/api/orders/{id}"]!.AsObject().Select(item => item.Key).ToArray());
+        CollectionAssert.AreEquivalent(new[] { "put", "patch" }, paths["/api/orders/{id}/lines/{index}"]!.AsObject().Select(item => item.Key).ToArray());
+        CollectionAssert.AreEquivalent(new[] { "post", "delete" }, paths["/api/orders/{id}/lines"]!.AsObject().Select(item => item.Key).ToArray());
+        Assert.IsNotNull(JsonNode.Parse(body)!["components"]!["schemas"]!["OrderLine"], "the class a body is an object of has its schema");
+        StringAssert.Contains(paths["/api/orders/{id}/lines"]!["post"]!["requestBody"]!.ToJsonString(), "#/components/schemas/OrderLine");
+        Assert.AreEqual(HttpStatusCode.OK, (await SendAsync(HttpMethod.Get, "swagger/index.html")).Status);
+    }
+
+    [TestMethod]
+    public async Task AHeadOfAnAction_RunsIt_AndAnswersItsStatusWithNoBody()
+    {
+        var (status, _, body) = await SendAsync(HttpMethod.Head, "api/orders/7");
+
+        Assert.AreEqual(HttpStatusCode.OK, status);
+        Assert.AreEqual(string.Empty, body);
+    }
+
+    [TestMethod]
+    public async Task ARunTimeErrorOfAnAction_IsA500_WithTheErrorsNumberInItsProblemDetails()
+    {
+        var (status, mediaType, body) = await SendAsync(HttpMethod.Get, "api/orders/ratio/0");
+
+        Assert.AreEqual(HttpStatusCode.InternalServerError, status);
+        Assert.AreEqual("application/problem+json", mediaType);
+        Assert.AreEqual(11, (int?)JsonNode.Parse(body)!["errorNumber"], "1 / 0 is error 11, division by zero");
+    }
+
+    [TestMethod]
+    public async Task TheSameActionWithoutTheError_AnswersItsValue()
+    {
+        var (status, _, body) = await SendAsync(HttpMethod.Get, "api/orders/ratio/4");
+
+        Assert.AreEqual(HttpStatusCode.OK, status);
+        Assert.AreEqual(0.25, (double?)JsonNode.Parse(body), "the 500 above is the error's, not the action's");
+    }
+
+    [TestMethod]
+    public async Task AnErrorStatusAnActionReturns_IsItsStatus_WithItsMessageAsTheProblemDetailsDetail()
+    {
+        var (status, mediaType, body) = await SendAsync(HttpMethod.Get, "api/orders/7/state");
+
+        Assert.AreEqual(HttpStatusCode.NotFound, status);
+        Assert.AreEqual("application/problem+json", mediaType);
+        var problem = JsonNode.Parse(body)!.AsObject();
+        Assert.AreEqual(404, (int?)problem["status"]);
+        Assert.AreEqual("No order 7.", (string?)problem["detail"]);
+    }
+
+    [TestMethod]
+    public async Task AnyOtherStatusAnActionReturns_IsItsStatus_WithItsMessageAsTheBody()
+    {
+        var (status, mediaType, body) = await SendAsync(HttpMethod.Get, "api/orders/12/state");
+
+        Assert.AreEqual(HttpStatusCode.Accepted, status);
+        Assert.AreEqual("application/json", mediaType);
+        Assert.AreEqual("Order 12 is queued.", (string?)JsonNode.Parse(body));
+    }
+}

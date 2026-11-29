@@ -11,10 +11,6 @@ that implement it. The API reference documents those types.
 RD-VBA itself is described by [**RD-VBAL**](https://rubberduck-vba.github.io/RDCore/specs/rd-vbal.html), and VBA by
 [**MS-VBAL**](https://learn.microsoft.com/en-us/openspecs/microsoft_general_purpose_programming_languages/ms-vbal/d5418146-0bd2-45eb-9c7a-fd9502722c74).
 
-> [!NOTE]
-> **Not implemented.** No RD-VBA procedure runs end to end. RDCore.Web reads the endpoints from their annotations, binds a request's values and answers
-> with what a machine returns, but no machine runs a procedure in an RDCore runtime session.
-
 ---
 ## The site
 
@@ -22,7 +18,7 @@ RD-VBA itself is described by [**RD-VBAL**](https://rubberduck-vba.github.io/RDC
 |---|---|
 |[Home](../index.md) (English and French)|What RDCore.Web is, what works, and where to go next.|
 |[Overview](../overview.md) (English and French)|How an annotated class module becomes endpoints behind any frontend, and how that relates to ASP.NET Core and to an Excel or Access project. A table maps each annotation to its ASP.NET Core counterpart.|
-|[Getting Started](../getting-started.md) (English and French)|Build and run the host, write a controller module, and call it. Where it stops: no RD-VBA procedure runs end to end.|
+|[Getting Started](../getting-started.md) (English and French)|Build and run the host, write a controller module, compose it into a program with `rdc`, and call it.|
 |This reference (English)|Each part's syntax and rules, and the types that implement it.|
 |[API reference](xref:RDCore.Web.Endpoints) (English)|The public types of RDCore.Web, generated from their xmldocs.|
 
@@ -54,6 +50,7 @@ A section not yet written is listed without a link.
   - [5.1 Returned Values](rdweb.5.0.responses.md#51-returned-values)
   - [5.2 Run-time Errors](rdweb.5.0.responses.md#52-run-time-errors)
   - [5.3 Other Outcomes](rdweb.5.0.responses.md#53-other-outcomes)
+  - [5.4 Results](rdweb.5.0.responses.md#54-results)
 - [6.0 Machines](rdweb.6.0.machines.md)
   - [6.1 The Machine Pool](rdweb.6.0.machines.md#61-the-machine-pool)
   - [6.2 Kept Machines](rdweb.6.0.machines.md#62-kept-machines)
@@ -66,6 +63,10 @@ A section not yet written is listed without a link.
   - [8.3 Arguments](rdweb.8.0.json-values.md#83-arguments)
   - [8.4 Objects](rdweb.8.0.json-values.md#84-objects)
   - [8.5 The RDJson library](rdweb.8.0.json-values.md#85-the-rdjson-library)
+- [9.0 OpenAPI](rdweb.9.0.openapi.md)
+  - [9.1 The Document](rdweb.9.0.openapi.md#91-the-document)
+  - [9.2 Schemas](rdweb.9.0.openapi.md#92-schemas)
+  - [9.3 A TypeScript Client](rdweb.9.0.openapi.md#93-a-typescript-client)
 
 |Section|Covers|
 |---|---|
@@ -77,6 +78,7 @@ A section not yet written is listed without a link.
 |6.0|The machines that run the procedures, and the pool that gives each request one of its own.|
 |7.0|How an ASP.NET Core application maps the endpoints, and the host that serves the application's pages.|
 |8.0|How a procedure's arguments and returned value convert between VBA and JSON, objects of the workspace's classes included, and the `RDJson` library that VBA code converts its own values with.|
+|9.0|The OpenAPI document the host serves, the JSON Schemas of the procedures' declared types, and a TypeScript client made from it.|
 
 ---
 ## Conventions

@@ -5,11 +5,6 @@ Cette page explique comment s'agencent les parties d'une application RDCore.Web,
 à la [documentation d'ASP.NET Core](https://learn.microsoft.com/fr-fr/aspnet/core/introduction-to-aspnet-core) de Microsoft pour ce que fait ASP.NET Core.
 La [référence de RDCore.Web](specs/rdweb.md), en anglais, donne les règles de chaque partie.
 
-> [!NOTE]
-> **Non implémenté.** Aucune procédure RD-VBA ne s'exécute de bout en bout : aucune machine n'exécute une procédure dans une session d'exécution RDCore,
-> et l'hôte ne lit aucun module. Les étapes qui suivent la réception de la requête par une machine décrivent ce que fait RDCore.Web de la réponse d'une
-> machine.
-
 ---
 ## D'un module de classe à une réponse
 
@@ -74,6 +69,7 @@ Les annotations tiennent le rôle des attributs de contrôleur d'ASP.NET Core :
 |Une route comme `hello/{name}`|Un modèle de route|[Modèles de route](https://learn.microsoft.com/fr-fr/aspnet/core/fundamentals/routing#route-templates)|
 |Les valeurs de la route, de la chaîne de requête et du corps aux paramètres|La liaison de modèle|[Liaison de modèle](https://learn.microsoft.com/fr-fr/aspnet/core/mvc/models/model-binding)|
 |Une erreur d'exécution en `500`|Une réponse « problem details »|[Détails du problème](https://learn.microsoft.com/fr-fr/aspnet/core/fundamentals/error-handling#problem-details)|
+|`RDWeb.Results.Status(404, "No order 7.")` comme valeur d'une action|`Results.Problem(detail: "No order 7.", statusCode: 404)`|[`Results.Problem`](https://learn.microsoft.com/fr-fr/dotnet/api/microsoft.aspnetcore.http.results.problem)|
 |L'hôte|Une application ASP.NET Core sur Kestrel, qui sert des fichiers statiques|[Kestrel](https://learn.microsoft.com/fr-fr/aspnet/core/fundamentals/servers/kestrel), [Fichiers statiques](https://learn.microsoft.com/fr-fr/aspnet/core/fundamentals/static-files)|
 
 Les routes suivent la syntaxe d'ASP.NET Core, puisque c'est ASP.NET Core qui les analyse. La liaison est plus simple que la liaison de modèle : toute valeur
