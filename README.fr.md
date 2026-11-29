@@ -61,7 +61,7 @@ RDCore.Web est en développement **pré-alpha**, sans version publiée. `Publish
 |---|---|
 | `RDCore.Web` | La bibliothèque du cadriciel, et le paquet NuGet du dépôt. Elle s'appuie sur RDCore.SDK et ASP.NET Core. |
 | `RDCore.Web.Host` | L'hôte ASP.NET Core qui sert une application. Lancé par une plateforme RDCore, il est l'extension RDWeb, qui signale les diagnostics `RDW`; `PublishExtension.ps1` le publie dans le dossier `Extensions/RDCore.Web/` d'une plateforme. |
-| `RDCore.Web.Runtime` | La bibliothèque `RDWeb` que les projets RD-VBA référencent par son nom : le fournisseur qui exécute ses appels, que l'hôte donne à ses machines et que l'hôte d'environnement de la plateforme charge à partir du dossier de l'extension. Il ne référence que RDCore.SDK. |
+| `RDCore.Web.Runtime` | La bibliothèque `RDWeb` que les projets RD-VBA référencent par son nom : le fournisseur qui exécute ses appels, que l'hôte donne à ses machines et que l'hôte d'environnement de la plateforme charge à partir du dossier de l'extension. Elle ne référence que RDCore.SDK. |
 | `RDCore.Web.Tests` | Les tests (MSTest). |
 
 ## Compiler à partir des sources
