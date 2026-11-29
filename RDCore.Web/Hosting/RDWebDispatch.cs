@@ -54,15 +54,21 @@ internal sealed class RDWebDispatchPlanner
     }
 
     // whether the program is served with RDWeb's dispatch, which the RDWeb library runs: it has Program.Run, a '@Service class, a controller class with a
-    // default instance, an action given the request's context, or an action that returns an RDWeb.Result, which only the dispatch answers with its status.
-    // Any other program is served as each endpoint's procedure alone.
+    // default instance or that Implements a hook of RDWeb, an action given the request's context, or an action that returns an RDWeb.Result, which only the
+    // dispatch answers with its status. Any other program is served as each endpoint's procedure alone.
     public static bool Applies(IReadOnlyList<RDWebProgramModule> modules, IReadOnlyCollection<RDWebService> services, IEnumerable<RDWebEndpoint> endpoints)
     {
-        var predeclared = modules.Where(module => module.IsClass && module.SyntaxTree!.IsPredeclared()).Select(module => module.Name)
+        var dispatched = modules.Where(module => module.IsClass && (module.SyntaxTree!.IsPredeclared() || ImplementsAHook(module.SyntaxTree!)))
+            .Select(module => module.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         return RDWebStartup.HasEntryPoint(modules) || services.Count > 0
-            || endpoints.Any(endpoint => predeclared.Contains(endpoint.ModuleName) || endpoint.ContextParameters.Length > 0 || endpoint.ReturnsResult);
+            || endpoints.Any(endpoint => dispatched.Contains(endpoint.ModuleName) || endpoint.ContextParameters.Length > 0 || endpoint.ReturnsResult);
     }
+
+    // an Implements statement may qualify the interface with its project's name (RDWeb.IRequestHook): its last part is the interface's own name.
+    private static bool ImplementsAHook(ModuleNode module)
+        => module.GetImplementedInterfaceNames().Any(written => written[(written.LastIndexOf('.') + 1)..] is var name
+            && (string.Equals(name, "IRequestHook", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "IErrorHook", StringComparison.OrdinalIgnoreCase)));
 
     // the planner of a program's endpoints: services is each '@Service class's (RDWebServiceReader.Distinct), and configuration what Program.Run recorded.
     // A registration of Program.Run wins over a '@Service class of its name.

@@ -1,0 +1,20 @@
+{
+  "Version": "0.1.0",
+  "Configuration": [],
+  "ProjectInfo": {
+    "Name": "RDWebHooks",
+    "Modules": [
+      {
+        "RelativeUri": "GreetingsController.cls"
+      }
+    ],
+    "References": [
+      {
+        "Name": "RDWeb"
+      }
+    ],
+    "OtherFiles": [],
+    "Folders": [],
+    "PrecompilerConstants": {}
+  }
+}
