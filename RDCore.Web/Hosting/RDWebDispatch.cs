@@ -68,7 +68,8 @@ internal sealed class RDWebDispatchPlanner
     // an Implements statement may qualify the interface with its project's name (RDWeb.IRequestHook): its last part is the interface's own name.
     private static bool ImplementsAHook(ModuleNode module)
         => module.GetImplementedInterfaceNames().Any(written => written[(written.LastIndexOf('.') + 1)..] is var name
-            && (string.Equals(name, "IRequestHook", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "IErrorHook", StringComparison.OrdinalIgnoreCase)));
+            && (string.Equals(name, "IRequestHook", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "IErrorHook", StringComparison.OrdinalIgnoreCase)));
 
     // the planner of a program's endpoints: services is each '@Service class's (RDWebServiceReader.Distinct), and configuration what Program.Run recorded.
     // A registration of Program.Run wins over a '@Service class of its name.
