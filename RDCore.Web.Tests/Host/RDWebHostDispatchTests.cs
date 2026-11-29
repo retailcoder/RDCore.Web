@@ -26,10 +26,10 @@ public sealed class RDWebHostDispatchTests
     // a parameter declared As type.
     private static ModuleDocument.Parameter P(string name, string type) => new(name, type);
 
-    // what Program.Run recorded, as RDWeb.Startup.Recorded returns it: the registrations given, and the filters.
-    private static JsonObject Recorded(IEnumerable<(string Name, string Lifetime, string Factory)>? services = null, string[]? filters = null,
+    // what Program.Run recorded, as RDWeb.Startup.Recorded returns it, the text of its JSON: the registrations given, and the filters.
+    private static JsonNode Recorded(IEnumerable<(string Name, string Lifetime, string Factory)>? services = null, string[]? filters = null,
         string[]? authentication = null)
-        => new()
+        => JsonValue.Create(new JsonObject
         {
             ["services"] = new JsonArray([.. (services ?? []).Select(service
                 => (JsonNode)new JsonObject { ["name"] = service.Name, ["lifetime"] = service.Lifetime, ["factory"] = service.Factory })]),
@@ -37,10 +37,13 @@ public sealed class RDWebHostDispatchTests
             ["authentication"] = new JsonArray([.. (authentication ?? []).Select(name
                 => (JsonNode)new JsonObject { ["scheme"] = "OpenIdConnect", ["name"] = name })]),
             ["policies"] = new JsonArray(),
-        };
+        }.ToJsonString());
 
-    // ResponseOf's reading of a value that is not a result.
-    private static ProgramInvocationResult Body(JsonNode? body) => ProgramInvocationResult.Returned(new JsonObject { ["isResult"] = false, ["body"] = body });
+    // the JSON text a value argument of a call is given: the request ContextOf reads, or the configuration CreateBuilder reads.
+    private static JsonObject TextOf(ProgramArgument argument) => JsonNode.Parse(((ProgramValueArgument)argument).Value!.GetValue<string>())!.AsObject();
+
+    // ResponseOf's reading of a value that is not a result: an RDWeb.Response, as JSON by its members.
+    private static ProgramInvocationResult Body(JsonNode? body) => ProgramInvocationResult.Returned(new JsonObject { ["IsResult"] = false, ["Body"] = body });
 
     // a program of the modules, whose machines answer Program.Run with recorded (a failure when it is a result already), and each request with answer.
     private static ScriptedProgram Program(Func<ProgramInvocation, ProgramInvocationResult> answer, object? recorded, params ModuleDocument[] modules)
@@ -86,7 +89,7 @@ public sealed class RDWebHostDispatchTests
         Assert.AreEqual("Program.Run", $"{startup.Module}.{startup.Procedure}");
         var builder = startup.Calls.Single();
         Assert.AreEqual("builder RDWeb.Startup.CreateBuilder", $"{builder.Name} {builder.Module}.{builder.Procedure}");
-        var configuration = ((ProgramValueArgument)builder.Arguments.Single()).Value!.AsObject();
+        var configuration = TextOf(builder.Arguments.Single());
         Assert.AreEqual("Orders", configuration["RDWeb:App:Name"]?.GetValue<string>());
         Assert.AreEqual("builder", ((ProgramCallArgument)startup.ProcedureArguments.Single()).Call, "Run's own parameter is given the builder");
         var recorded = startup.ResultCalls.Single();
@@ -147,7 +150,7 @@ public sealed class RDWebHostDispatchTests
         CollectionAssert.AreEqual(new[] { "name" }, run.Arguments.Keys.ToArray(), "the query string binds the other parameters only");
         Assert.AreEqual("request=request", run.ProcedureArguments.Cast<ProgramCallArgument>().Select(argument => $"{argument.Parameter}={argument.Call}")
             .Single());
-        var request = ((ProgramValueArgument)run.Calls[0].Arguments.Single()).Value!.AsObject();
+        var request = TextOf(run.Calls[0].Arguments.Single());
         Assert.AreEqual("GET /api/hello", $"{request["method"]} {request["path"]}");
         Assert.AreEqual("tests", request["headers"]!["X-Client"]?.GetValue<string>());
         Assert.IsFalse(request["user"]!["isAuthenticated"]!.GetValue<bool>());
@@ -207,13 +210,14 @@ public sealed class RDWebHostDispatchTests
     }
 
     [TestMethod]
-    [DataRow("""{ "isResult": true, "status": 404, "location": "", "detail": "", "body": null }""", 404, null, null, DisplayName = "NotFound")]
-    [DataRow("""{ "isResult": true, "status": 201, "location": "/api/orders/8", "detail": "", "body": { "id": 8 } }""", 201, "/api/orders/8",
+    [DataRow("""{ "IsResult": true, "StatusCode": 404, "Location": "", "Detail": "", "Body": null }""", 404, null, null, DisplayName = "NotFound")]
+    [DataRow("""{ "IsResult": true, "StatusCode": 201, "Location": "/api/orders/8", "Detail": "", "Body": { "id": 8 } }""", 201, "/api/orders/8",
         """{"id":8}""", DisplayName = "Created")]
-    [DataRow("""{ "isResult": true, "status": 302, "location": "/login", "detail": "", "body": null }""", 302, "/login", "", DisplayName = "Redirect")]
-    [DataRow("""{ "isResult": true, "status": 204, "location": "", "detail": "", "body": null }""", 204, null, "", DisplayName = "NoContent")]
-    [DataRow("""{ "isResult": false, "body": { "id": 7 } }""", 200, null, """{"id":7}""", DisplayName = "a value")]
-    [DataRow("""{ "isResult": false, "body": null }""", 200, null, "null", DisplayName = "Empty")]
+    [DataRow("""{ "IsResult": true, "StatusCode": 302, "Location": "/login", "Detail": "", "Body": null }""", 302, "/login", "", DisplayName = "Redirect")]
+    [DataRow("""{ "IsResult": true, "StatusCode": 204, "Location": "", "Detail": "", "Body": null }""", 204, null, "", DisplayName = "NoContent")]
+    [DataRow("""{ "IsResult": false, "StatusCode": 0, "Location": "", "Detail": "", "Body": { "id": 7 } }""", 200, null, """{"id":7}""",
+        DisplayName = "a value")]
+    [DataRow("""{ "IsResult": false, "StatusCode": 0, "Location": "", "Detail": "", "Body": null }""", 200, null, "null", DisplayName = "Empty")]
     public async Task WhatResponseOfReturns_IsTheResponse(string responseOf, int status, string? location, string? body)
     {
         var program = Program(_ => ProgramInvocationResult.Returned(JsonNode.Parse(responseOf)), Recorded(), EntryPoint(), OrdersController());

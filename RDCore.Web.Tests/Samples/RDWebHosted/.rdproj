@@ -5,6 +5,9 @@
     "Name": "RDWebHosted",
     "Modules": [
       {
+        "RelativeUri": "HookedController.cls"
+      },
+      {
         "RelativeUri": "OrderLine.cls"
       },
       {
@@ -13,8 +16,7 @@
     ],
     "References": [
       {
-        "Name": "RDWeb",
-        "IsProject": true
+        "Name": "RDWeb"
       }
     ],
     "OtherFiles": [],

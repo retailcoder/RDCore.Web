@@ -1,12 +1,13 @@
 <#
 .SYNOPSIS
-Rewrites the compositions the hosted tests serve, from the RD-VBA projects of library/.
+Rewrites the compositions the hosted tests serve, from the RD-VBA projects of Samples/.
 
 .DESCRIPTION
 RDCore.Web.Host loads a program from the composition `rdc compose` wrote, with no parser. The hosted tests serve a composition of each project, written
-here as <project>.rdcomposition with the RDWeb library it references: RDWebHosted (RDWebHostedControllerTests) and RDWebPlain
-(RDWebPlainControllerTests). Run this after changing a project or the library, or after moving to an RDCore.Runtime.Hosting version whose composition
-format differs, with the rdc of the RDCore version that published that package.
+here as <project>.rdcomposition: RDWebHosted (RDWebHostedControllerTests), RDWebPlain (RDWebPlainControllerTests) and RDWebHooks
+(RDWebHooksControllerTests). Each project references the RDWeb library by name, so the rdc that composes them is the rdc of a platform where the RDWeb
+extension is published (PublishExtension.ps1). Run this after changing a project or the library's description, or after moving to an
+RDCore.Runtime.Hosting version whose composition format differs, with the rdc of the RDCore version that published that package.
 
 .PARAMETER Rdc
 The rdc to compose with: `rdc` on the PATH when it is not given.
@@ -19,11 +20,11 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repoRoot = Resolve-Path (Join-Path $PSScriptRoot "../..")
+$samples = Resolve-Path (Join-Path $PSScriptRoot "../Samples")
 
-foreach ($project in "RDWebHosted", "RDWebPlain")
+foreach ($project in "RDWebHosted", "RDWebPlain", "RDWebHooks")
 {
-    & $Rdc compose (Join-Path $repoRoot "library/$project") --output (Join-Path $PSScriptRoot "$project.rdcomposition")
+    & $Rdc compose (Join-Path $samples $project) --output (Join-Path $PSScriptRoot "$project.rdcomposition")
     if ($LASTEXITCODE -ne 0)
     {
         throw "rdc compose of $project failed with exit code $LASTEXITCODE"

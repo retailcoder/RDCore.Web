@@ -72,10 +72,15 @@ RDCore.Web.Host --RDWeb:Composition bin/Debug/NavalBattle.rdcomposition --webroo
 
 ### Static Semantics
 
+`RDWeb` is a library of the RDCore.Web extension. A project references it by name, as it references any library of the platform, and
+`rdc compose` writes its description into the composition's `Symbols` folder. The host gives the library to every machine of the program it serves; a
+host that does not give it refuses the composition, naming the library. The objects the library makes (`Result`, `RequestContext`, `ClaimsUser`, the
+builders) are objects of the session, which RD-VBA code holds and compares as it does its own.
+
 The host serves a program with the RDWeb library's dispatch when the program has `Program.Run`, a `'@Service` class
-([§2.7](rdweb.2.0.annotations.md#27-service)), a controller class with a default instance, an action with a `RequestContext` parameter, or an action
-declared `As RDWeb.Result` ([§5.4](rdweb.5.0.responses.md#54-results)). It serves any other program as each endpoint's procedure alone
-([§7.1](#71-mapping-endpoints)).
+([§2.7](rdweb.2.0.annotations.md#27-service)), a controller class with a default instance or that implements `IRequestHook` or `IErrorHook`, an
+action with a `RequestContext` parameter, or an action declared `As RDWeb.Result` ([§5.4](rdweb.5.0.responses.md#54-results)). It serves any other
+program as each endpoint's procedure alone ([§7.1](#71-mapping-endpoints)).
 
 `Program.Run` is the program's entry point: a public `Sub Run` of the standard module `Program`. The host runs it once at startup, on a machine of its
 own that it disposes of once `Run` returns. `Run` is given a `WebApplicationBuilder` that the RDWeb library makes from the host's configuration (each key
@@ -138,6 +143,7 @@ A startup error stops the host before it serves anything, and its pool makes no 
 |[`RDWebEndpointReader`](xref:RDCore.Web.Endpoints.RDWebEndpointReader)|Reads the endpoints a module's annotations declare, or those of every module of a program.|
 |`RDWebHostApplication`|The host's application, and the program it serves.|
 |[`RDWebStartupException`](xref:RDCore.Web.Hosting.RDWebStartupException)|A startup error: what `Program.Run` recorded, or the services there are, cannot serve the program.|
+|`RDWebLibraryFactory`|Makes the provider that runs the calls of the `RDWeb` library in a runtime session; the host gives it to every machine, and the environment host loads it from the extension's folder.|
 
 ---
 ## Tests
@@ -167,3 +173,8 @@ A startup error stops the host before it serves anything, and its pool makes no 
 |A program with no entry point, service or factory is served as each procedure's run alone|`RDWebHostDispatchTests.AProgramWithNoEntryPointServiceOrFactory_IsServedAsEachProceduresRunAlone`|
 |A `Program.Run` that does not complete is a startup error, and the pool makes no machine|`RDWebHostDispatchTests.AProgramRunThatDoesNotComplete_IsAStartupError_AndThePoolMakesNoMachine`|
 |A program the dispatch cannot serve is a startup error that names why|`RDWebHostDispatchTests.AProgramTheDispatchCannotServe_IsAStartupError_NamingWhy`|
+|A request hook's result is the response, and its `Nothing` lets the action run; an error hook's result answers the action's run-time error|`RDWebHooksControllerTests.ARequestHookThatGivesAResult_IsTheResponse`, `RDWebHooksControllerTests.ARequestHookThatGivesNothing_LetsTheActionAnswer`, `RDWebHooksControllerTests.AnErrorHook_AnswersTheActionsRunTimeError`, `RDWebHostedControllerTests.ARequestHookThatGivesAResult_IsTheResponse_AndTheActionDoesNotRun`, `RDWebHostedControllerTests.AnErrorHook_AnswersTheActionsRunTimeError_WithItsNumberAndTheRequestsPath`|
+|The context has the request's method, path, headers by name in any case, and user, which is one object|`RDWebCallProviderTests.TheContext_HasTheRequestsMethodPath_AndHeadersByNameInAnyCase`, `RDWebCallProviderTests.TheUser_HasTheClaimsTheHostGave_AndIsOneObject`, `RDWebCallProviderTests.ARequestWithNoUser_IsNotAuthenticated_AndHasNoClaim`|
+|The builder records services, schemes, policies and filters in order, and reads the configuration by key in any case|`RDWebCallProviderTests.ServicesSchemesPoliciesAndFilters_AreRecorded_EachInTheOrderItWasAdded`, `RDWebCallProviderTests.TheConfiguration_ReadsAKeyInAnyCase_AndIsEmptyForAKeyItHasNot`|
+|A service, a policy, a filter or a scheme the builder cannot record raises error 5|`RDWebCallProviderTests.AServiceWithNoNameOrNoFactory_IsError5`, `RDWebCallProviderTests.APolicyItCannotMeet_IsError5`, `RDWebCallProviderTests.AFilterOrASchemeWithNoName_IsError5`|
+|An object a result holds is a reference of the session, let go of with the result|`RDWebCallProviderTests.AnObjectAResultHolds_IsAReferenceOfTheSession_LetGoOfWithTheResult`|

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <AssemblyTitle>RDCore.Web.Runtime</AssemblyTitle>
+    <Description>The RDWeb library, as the RDCore environment host runs its calls: results, the request's context, and the startup builder.</Description>
+  </PropertyGroup>
+
+  <!-- the environment host loads this assembly, and only it, in a load context of the extension's own, which resolves RDCore.SDK to the host's copy: it
+       references nothing but the SDK, so nothing of the extension's server is loaded into the host. -->
+  <ItemGroup>
+    <PackageReference Include="RDCore.SDK" Version="$(RDCoreSdkVersion)" />
+    <InternalsVisibleTo Include="RDCore.Web.Tests" />
+  </ItemGroup>
+
+</Project>

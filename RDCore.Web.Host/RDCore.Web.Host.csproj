@@ -7,8 +7,15 @@
 
   <ItemGroup>
     <ProjectReference Include="..\RDCore.Web\RDCore.Web.csproj" />
+    <!-- the RDWeb library's provider, which the environment host loads from the extension's folder, and the host gives the machines it composes. -->
+    <ProjectReference Include="..\RDCore.Web.Runtime\RDCore.Web.Runtime.csproj" />
     <PackageReference Include="RDCore.Runtime.Hosting" Version="$(RDCoreHostingVersion)" />
     <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="11.0.1" />
+  </ItemGroup>
+
+  <!-- the RDWeb library's description, in the extension's folder where the platform reads it: Symbols/RDWeb.json. -->
+  <ItemGroup>
+    <None Include="Symbols/RDWeb.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- the build output holds wwwroot as a publish does, so that an application whose content root is its output folder serves it: the tests' does. -->

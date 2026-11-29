@@ -97,6 +97,7 @@ End Function
 |---|---|
 |[`MapRDWebEndpoints`](xref:RDCore.Web.Hosting.RDWebEndpointRouteBuilderExtensions.MapRDWebEndpoints*)|Maps each endpoint; a request to it answers as this chapter describes.|
 |[`ExecutionOutcome`](xref:RDCore.SDK.Platform.Protocol.ExecutionOutcome)|How the procedure ended, which picks the response.|
+|`RDWebLibraryFactory`|Makes the provider that runs the calls of the `RDWeb` library, `RDWeb.Results` among them, in a runtime session.|
 
 ---
 ## Tests
@@ -112,5 +113,7 @@ End Function
 |A `4xx` or `5xx` status an action returns is its status, with its message as the problem details' `detail`|`RDWebHostedControllerTests.AnErrorStatusAnActionReturns_IsItsStatus_WithItsMessageAsTheProblemDetailsDetail`|
 |Any other status an action returns is its status, with its message as the body|`RDWebHostedControllerTests.AnyOtherStatusAnActionReturns_IsItsStatus_WithItsMessageAsTheBody`|
 |A result is answered with its status in a program with nothing else the dispatch needs|`RDWebPlainControllerTests.AnErrorStatusAnActionReturns_IsItsStatus_WithItsMessageAsTheProblemDetailsDetail`, `RDWebPlainControllerTests.AnyOtherStatusAnActionReturns_IsItsStatus_WithItsMessageAsTheBody`|
-|`Status` raises error 5 for a code outside 100 to 599|`ResultsTests.AStatusOutsideTheHttpCodes_IsError5` (the RDWeb library's tests)|
+|Each function of `RDWeb.Results` makes a result of its status, with its location, detail and body|`RDWebCallProviderTests.EachResult_HasItsStatus_AndNoLocationDetailOrBody_WhenGivenNone`, `RDWebCallProviderTests.ACreated_HasItsLocationAndBody_ARedirectItsLocation_AndABadRequestItsDetail`, `RDWebCallProviderTests.AStatus_HasItsCode_ItsMessageTheDetailOfAnErrorAndTheBodyOfAnyOther`|
+|`Status` raises error 5 for a code outside 100 to 599|`RDWebCallProviderTests.AStatusOutsideTheHttpCodes_IsError5`|
+|`Created` with no location, and `Redirect` with no URL, raise error 5|`RDWebCallProviderTests.ACreatedWithNoLocation_OrARedirectWithNoUrl_IsError5`|
 |A literal code outside 100 to 599 is `RDW00007`|`StatusCodeOutOfRangeTests.ACodeThatIsNotAnHttpStatusCode_IsReportedAsAnError_AtTheCode`|

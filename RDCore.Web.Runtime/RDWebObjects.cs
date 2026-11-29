@@ -1,0 +1,231 @@
+using RDCore.SDK.Model.Values.Abstract;
+using RDCore.SDK.Model.Values.Bindings;
+using RDCore.SDK.Model.Values.Intrinsic;
+using RDCore.SDK.Model.Values.Runtime;
+using System.Text.Json.Nodes;
+
+namespace RDCore.Web.Runtime;
+
+// the objects of the RDWeb library, which the provider binds to the session's objects of its classes (RDWebCallProvider). Each is the class of
+// Symbols/RDWeb.json of the same name, and holds what the RD-VBA library's class of that name held.
+
+// a value an object of the library holds for the program: an object is held as a reference of the session (Holder), which the provider lets go of with
+// the object that holds the value.
+internal sealed class RDWebHeldValue(VBTypedValue value, VBRuntimeObjectId? held = null, IBindingHandle? holder = null)
+{
+    public VBTypedValue Value { get; } = value;
+
+    public VBRuntimeObjectId? Held { get; } = held;
+
+    public IBindingHandle? Holder { get; } = holder;
+
+    public static RDWebHeldValue Empty { get; } = new(VBEmptyValue.Empty);
+}
+
+// Results' response: a status, and the location, detail and body that go with it.
+internal sealed class RDWebResult(int statusCode, string location, string detail, RDWebHeldValue body)
+{
+    public int StatusCode { get; } = statusCode;
+
+    public string Location { get; } = location;
+
+    public string Detail { get; } = detail;
+
+    public RDWebHeldValue Body { get; } = body;
+}
+
+// what the host answers for the value an action, a filter or a hook returned: a result's parts, or the value as the body.
+internal sealed class RDWebResponse(bool isResult, int statusCode, string location, string detail, RDWebHeldValue body)
+{
+    public bool IsResult { get; } = isResult;
+
+    public int StatusCode { get; } = statusCode;
+
+    public string Location { get; } = location;
+
+    public string Detail { get; } = detail;
+
+    public RDWebHeldValue Body { get; } = body;
+}
+
+// the user a request is made by: no claims, and not authenticated, when its authentication gave none.
+internal sealed class RDWebClaimsUser(bool isAuthenticated, string name, IReadOnlyList<(string Type, string Value)> claims)
+{
+    public static RDWebClaimsUser Anonymous() => new(false, string.Empty, []);
+
+    public bool IsAuthenticated { get; } = isAuthenticated;
+
+    public string Name { get; } = name;
+
+    // the value of the first claim of the type, which is case-sensitive; an empty string when there is none.
+    public string Claim(string type) => claims.FirstOrDefault(claim => string.Equals(claim.Type, type, StringComparison.Ordinal)).Value ?? string.Empty;
+
+    // a claim of the type role whose value is the role, which is case-sensitive.
+    public bool IsInRole(string role)
+        => claims.Any(claim => string.Equals(claim.Type, "role", StringComparison.Ordinal) && string.Equals(claim.Value, role, StringComparison.Ordinal));
+
+    // the host's user: a JSON object of isAuthenticated, name, and claims, an array of objects of a type and a value.
+    public static RDWebClaimsUser Of(JsonNode? user)
+    {
+        if (user is not JsonObject values)
+        {
+            return Anonymous();
+        }
+
+        var claims = new List<(string, string)>();
+        if (values["claims"] is JsonArray written)
+        {
+            foreach (var claim in written.OfType<JsonObject>())
+            {
+                claims.Add((RDWebJson.StringOf(claim, "type"), RDWebJson.StringOf(claim, "value")));
+            }
+        }
+
+        return new RDWebClaimsUser(values["isAuthenticated"] is JsonValue flag && flag.TryGetValue<bool>(out var signedIn) && signedIn,
+            RDWebJson.StringOf(values, "name"), claims);
+    }
+}
+
+// the request a controller is handling: its method, its path, its headers by name in any case, and its user.
+internal sealed class RDWebRequestContext(string method, string path, IReadOnlyDictionary<string, string> headers, RDWebClaimsUser user)
+{
+    public string Method { get; } = method;
+
+    public string Path { get; } = path;
+
+    public RDWebClaimsUser User { get; } = user;
+
+    public string Header(string name) => headers.TryGetValue(name, out var value) ? value : string.Empty;
+
+    // the host's request: a JSON object of method, path, headers (an object of strings by name) and user.
+    public static RDWebRequestContext Of(JsonNode? request)
+    {
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (request is not JsonObject values)
+        {
+            return new RDWebRequestContext(string.Empty, string.Empty, headers, RDWebClaimsUser.Anonymous());
+        }
+
+        if (values["headers"] is JsonObject written)
+        {
+            foreach (var (name, value) in written)
+            {
+                headers[name] = RDWebJson.TextOf(value);
+            }
+        }
+
+        return new RDWebRequestContext(RDWebJson.StringOf(values, "method"), RDWebJson.StringOf(values, "path"), headers,
+            RDWebClaimsUser.Of(values["user"]));
+    }
+}
+
+// the host's configuration, read-only: its values by key in any case.
+internal sealed class RDWebConfiguration(IReadOnlyDictionary<string, string> values)
+{
+    public string? Item(string key) => values.TryGetValue(key, out var value) ? value : null;
+
+    // the host's values: a JSON object of strings by key.
+    public static RDWebConfiguration Of(JsonNode? configuration)
+    {
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (configuration is JsonObject written)
+        {
+            foreach (var (key, value) in written)
+            {
+                values[key] = RDWebJson.TextOf(value);
+            }
+        }
+
+        return new RDWebConfiguration(values);
+    }
+}
+
+// the services Program.Run registers, each a name, a lifetime and a Module.Function that makes one, in the order they were registered.
+internal sealed class RDWebServiceCollection
+{
+    public List<(string Name, string Lifetime, string Factory)> Registrations { get; } = [];
+}
+
+// the authentication schemes Program.Run turns on, each a scheme and a name, in the order they were turned on.
+internal sealed class RDWebAuthenticationBuilder
+{
+    public List<(string Scheme, string Name)> Schemes { get; } = [];
+}
+
+// the authorization policies Program.Run adds, in the order they were added.
+internal sealed class RDWebAuthorizationBuilder
+{
+    public List<(string Name, string RequiredRole, string RequiredClaim, string ClaimValue)> Policies { get; } = [];
+}
+
+// what Program.Run is given: the application's services, authentication, authorization and filters, over the host's configuration.
+internal sealed class RDWebApplicationBuilder(RDWebConfiguration configuration)
+{
+    public RDWebServiceCollection Services { get; } = new();
+
+    public RDWebAuthenticationBuilder Authentication { get; } = new();
+
+    public RDWebAuthorizationBuilder Authorization { get; } = new();
+
+    public RDWebConfiguration Configuration { get; } = configuration;
+
+    public List<string> Filters { get; } = [];
+
+    // what was recorded, as the host reads it: { services: [{ name, lifetime, factory }], authentication: [{ scheme, name }],
+    // policies: [{ name, requiredRole, requiredClaim, claimValue }], filters: [...] }.
+    public string Recorded() => new JsonObject
+    {
+        ["services"] = new JsonArray([.. Services.Registrations.Select(registration => (JsonNode)new JsonObject
+        {
+            ["name"] = registration.Name,
+            ["lifetime"] = registration.Lifetime,
+            ["factory"] = registration.Factory,
+        })]),
+        ["authentication"] = new JsonArray([.. Authentication.Schemes.Select(scheme => (JsonNode)new JsonObject
+        {
+            ["scheme"] = scheme.Scheme,
+            ["name"] = scheme.Name,
+        })]),
+        ["policies"] = new JsonArray([.. Authorization.Policies.Select(policy => (JsonNode)new JsonObject
+        {
+            ["name"] = policy.Name,
+            ["requiredRole"] = policy.RequiredRole,
+            ["requiredClaim"] = policy.RequiredClaim,
+            ["claimValue"] = policy.ClaimValue,
+        })]),
+        ["filters"] = new JsonArray([.. Filters.Select(filter => (JsonNode)JsonValue.Create(filter))]),
+    }.ToJsonString();
+}
+
+internal static class RDWebJson
+{
+    // a member's string; an empty string for a member that is absent, null, or not a string.
+    public static string StringOf(JsonObject values, string name)
+        => values[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : string.Empty;
+
+    // a value as text: a string as it is, null as an empty string, and any other value as its JSON.
+    public static string TextOf(JsonNode? value) => value switch
+    {
+        null => string.Empty,
+        JsonValue written when written.TryGetValue<string>(out var text) => text,
+        _ => value.ToJsonString(),
+    };
+
+    // the JSON text the host passed; nothing for an empty or unreadable one, which reads as no request or no configuration.
+    public static JsonNode? Parse(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonNode.Parse(text);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+}
