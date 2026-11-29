@@ -125,25 +125,25 @@ internal static class RDWebRequests
         };
     }
 
-    // what RDWeb.Requests.ResponseOf made of the run's value: an RDWeb.Result's status, location, detail and body, or, for any other value, that value as
-    // the body of a Function's 200, and a Sub's 204.
+    // what RDWeb.Requests.ResponseOf made of the run's value, an RDWeb.Response, as JSON by its members: an RDWeb.Result's status, location, detail and
+    // body, or, for any other value, that value as the body of a Function's 200, and a Sub's 204.
     internal static IResult AnswerOf(RDWebEndpoint endpoint, JsonNode? response)
     {
-        if (response is not JsonObject answered || answered["isResult"]?.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
+        if (response is not JsonObject answered || answered["IsResult"]?.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
         {
             return Results.Problem(statusCode: StatusCodes.Status500InternalServerError,
                 title: string.Format(CultureInfo.CurrentUICulture, RDWebResources.Problem_ResponseUnreadable, endpoint.ModuleName, endpoint.ProcedureName));
         }
 
-        var body = answered["body"];
-        if (!answered["isResult"]!.GetValue<bool>())
+        var body = answered["Body"];
+        if (!answered["IsResult"]!.GetValue<bool>())
         {
             return endpoint.ReturnsValue ? Results.Text(body?.ToJsonString() ?? "null", JsonContentType) : Results.NoContent();
         }
 
-        var status = answered["status"]?.Deserialize<int>() ?? StatusCodes.Status200OK;
-        var location = answered["location"]?.GetValue<string>() is { Length: > 0 } written ? written : null;
-        var detail = answered["detail"]?.GetValue<string>() is { Length: > 0 } said ? said : null;
+        var status = answered["StatusCode"]?.Deserialize<int>() ?? StatusCodes.Status200OK;
+        var location = answered["Location"]?.GetValue<string>() is { Length: > 0 } written ? written : null;
+        var detail = answered["Detail"]?.GetValue<string>() is { Length: > 0 } said ? said : null;
         return status >= StatusCodes.Status400BadRequest && body is null
             ? Results.Problem(detail: detail, statusCode: status)
             : new Answered(status, location, body);

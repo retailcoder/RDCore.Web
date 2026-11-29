@@ -10,8 +10,7 @@
     ],
     "References": [
       {
-        "Name": "RDWeb",
-        "IsProject": true
+        "Name": "RDWeb"
       }
     ],
     "OtherFiles": [],

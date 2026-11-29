@@ -38,7 +38,8 @@ internal static class RDWebStartup
     public static ProgramInvocation Invocation(JsonObject configuration, string? builderParameter)
         => new(ProgramModule, RunProcedure, ImmutableDictionary<string, JsonNode?>.Empty)
         {
-            Calls = [new ProgramCall("builder", StartupModule, "CreateBuilder", [new ProgramValueArgument("configuration", configuration)])],
+            Calls = [new ProgramCall("builder", StartupModule, "CreateBuilder",
+                [new ProgramValueArgument("configuration", JsonValue.Create(configuration.ToJsonString()))])],
             ProcedureArguments = builderParameter is null ? [] : [new ProgramCallArgument(builderParameter, "builder")],
             ResultCalls = [new ProgramCall("recorded", StartupModule, "Recorded", [new ProgramCallArgument("builder", "builder")])],
         };
@@ -73,11 +74,11 @@ internal static class RDWebStartup
         return Read(result.Value);
     }
 
-    // what RDWeb.Startup.Recorded returned, as its JSON: { services: [{ name, lifetime, factory }], filters: [...], authentication: [{ scheme, name }],
-    // policies: [{ name, ... }] }.
+    // what RDWeb.Startup.Recorded returned, the text of its JSON: { services: [{ name, lifetime, factory }], filters: [...],
+    // authentication: [{ scheme, name }], policies: [{ name, ... }] }.
     public static RDWebApplicationConfiguration Read(JsonNode? recorded)
     {
-        if (recorded is not JsonObject configured)
+        if (recorded is not JsonValue text || !text.TryGetValue<string>(out var json) || ParsedOrNull(json) is not JsonObject configured)
         {
             throw Unreadable();
         }
@@ -104,6 +105,18 @@ internal static class RDWebStartup
         => entry is JsonObject values && values[name]?.GetValueKind() is System.Text.Json.JsonValueKind.String
             ? values[name]!.GetValue<string>()
             : throw Unreadable();
+
+    private static JsonNode? ParsedOrNull(string json)
+    {
+        try
+        {
+            return JsonNode.Parse(json);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
 
     private static RDWebStartupException Unreadable() => new(RDWebResources.Startup_RecordedUnreadable);
 }

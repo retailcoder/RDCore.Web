@@ -8,6 +8,7 @@
     <File Path="README.md" />
   </Folder>
   <Project Path="RDCore.Web.Host/RDCore.Web.Host.csproj" />
+  <Project Path="RDCore.Web.Runtime/RDCore.Web.Runtime.csproj" />
   <Project Path="RDCore.Web.Tests/RDCore.Web.Tests.csproj" />
   <Project Path="RDCore.Web/RDCore.Web.csproj" />
 </Solution>

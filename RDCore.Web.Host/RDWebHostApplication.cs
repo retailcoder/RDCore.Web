@@ -1,8 +1,10 @@
 using RDCore.Runtime.Hosting;
+using RDCore.SDK.Extensibility.Libraries;
 using RDCore.SDK.Runtime.Hosting;
 using RDCore.Web.Endpoints;
 using RDCore.Web.Hosting;
 using RDCore.Web.Machines;
+using RDCore.Web.Runtime;
 using RDCore.Web.Services;
 using System.Collections.Immutable;
 using System.Text.Json.Nodes;
@@ -42,6 +44,15 @@ public sealed class RDWebHostApplication : IAsyncDisposable
     /// (<see cref="OpenApiKey"/>).
     /// </summary>
     public const string SwaggerPath = "/swagger";
+
+    // the RDWeb library a composition's projects reference by name: the host holds its provider, and gives it to every machine it loads.
+    private static readonly IReadOnlyList<LoadedExtensionLibrary> Libraries =
+    [
+        new(ExtensionName, ProvidedLibraries.Reflect(typeof(RDWebHostApplication).Assembly).Single(library => library.Name == RDWebLibrary.Name),
+            new RDWebLibraryFactory()),
+    ];
+
+    private const string ExtensionName = "RDCore.Web";
 
     private readonly IComposedProgram? _program;
     private readonly RDWebMachinePool? _pool;
@@ -101,7 +112,12 @@ public sealed class RDWebHostApplication : IAsyncDisposable
         try
         {
             program = await load(Path.GetFullPath(composition),
-                new ComposedProgramOptions { ExternalHost = ProgramExternalHost.Executable, Loggers = app.Services.GetService<ILoggerFactory>() },
+                new ComposedProgramOptions
+                {
+                    ExternalHost = ProgramExternalHost.Executable,
+                    Loggers = app.Services.GetService<ILoggerFactory>(),
+                    ExtensionLibraries = Libraries,
+                },
                 cancellationToken);
             var endpoints = RDWebEndpointReader.Read(program);
 

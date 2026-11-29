@@ -8,7 +8,7 @@ namespace RDCore.Web.Tests.Host;
 
 /// <summary>
 /// A result an action returns, in a program that has nothing else the dispatch needs: the composition <c>rdc compose</c> wrote from
-/// <c>library/RDWebPlain</c>, whose only controller, <c>StatusController</c>, is a class with no default instance, and which has no <c>Program.Run</c>, no
+/// <c>Samples/RDWebPlain</c>, whose only controller, <c>StatusController</c>, is a class with no default instance, and which has no <c>Program.Run</c>, no
 /// service and no action given the request's context.
 /// </summary>
 [TestClass]
