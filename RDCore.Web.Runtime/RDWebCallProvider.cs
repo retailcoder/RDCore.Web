@@ -256,13 +256,22 @@ internal sealed class RDWebCallProvider(IRuntimeSession session, IExtensionRunti
             return Success(new VBObjectValue(existing));
         }
 
-        if (call.Request.Member.ResolvedType is not VBClassType { Symbol: var declared })
+        // a member that returns a class still being read when the library was declares a type resolved by its name when it is used.
+        var classModule = call.Request.Member.ResolvedType switch
+        {
+            VBClassType { Symbol: var declared } => VBProjectSymbol.ResolveClass(call.Resolver, declared) ?? declared,
+            VBUnresolvedType { DeclaredName: var name } => VBProjectSymbol.ResolveQualifiedType(call.Resolver, Library,
+                name.StartsWith(Library + ".", StringComparison.OrdinalIgnoreCase) ? name[(Library.Length + 1)..] : name, StaticSymbol.GlobalUri)
+                .Symbol as VBClassModuleSymbol,
+            _ => null,
+        };
+        if (classModule is null)
         {
             return RuntimeSemanticsEvaluationResult.InternalError();
         }
 
         var identity = session.Objects.CreateObject();
-        session.Symbols.CreateInstance(identity, VBProjectSymbol.ResolveClass(call.Resolver, declared) ?? declared);
+        session.Symbols.CreateInstance(identity, classModule);
         session.ExternalObjects.Bind(identity, this, handle);
         return Success(new VBObjectValue(identity));
     }
