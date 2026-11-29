@@ -1,0 +1,385 @@
+using NSubstitute;
+using RDCore.SDK.Extensibility.Libraries;
+using RDCore.SDK.Model.Errors;
+using RDCore.SDK.Model.Source;
+using RDCore.SDK.Model.Symbols;
+using RDCore.SDK.Model.Symbols.Abstract;
+using RDCore.SDK.Model.Types.Abstract;
+using RDCore.SDK.Model.Values;
+using RDCore.SDK.Model.Values.Abstract;
+using RDCore.SDK.Model.Values.Bindings;
+using RDCore.SDK.Model.Values.Intrinsic;
+using RDCore.SDK.Model.Values.Runtime;
+using RDCore.SDK.Runtime.Abstract.Execution;
+using RDCore.SDK.Runtime.Libraries;
+using RDCore.SDK.Runtime.Shared;
+using RDCore.Web.Runtime;
+using System.Diagnostics.CodeAnalysis;
+using System.Text.Json.Nodes;
+
+namespace RDCore.Web.Tests.Runtime;
+
+/// <summary>
+/// The RDWeb library, as the environment host runs its calls: each member of <c>Results</c>, <c>Requests</c> and <c>Startup</c>, and of the objects they
+/// make, called as RD-VBA calls it, with the members the platform reads from the extension's <c>Symbols/RDWeb.json</c>.
+/// </summary>
+[TestClass]
+public sealed class RDWebCallProviderTests
+{
+    // the library's members as the platform reads them from the extension's description, by their key (Library.Owner.Member/kind).
+    private static readonly IReadOnlyDictionary<string, VBTypeMemberSymbol> Members = new LibrarySymbolReader(new Uri("file:///c:/workspace/"))
+        .Read([LibraryJson.Read(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Symbols", "RDWeb.json")))])
+        .SelectMany(symbol => symbol is VBClassModuleSymbol { Members: var members } ? [.. members] : new[] { symbol })
+        .OfType<VBTypeMemberSymbol>()
+        .Where(member => member.GetProperty(SymbolProperties.ExternalTarget) is not null)
+        .ToDictionary(member => member.GetProperty(SymbolProperties.ExternalTarget)!, StringComparer.OrdinalIgnoreCase);
+
+    private static readonly SourceLocation CallSite = new(new Uri("file:///c:/workspace/OrdersController.cls"), new SourceRange(9, 4, 9, 40));
+
+    // the session's external objects, as a session keeps them: by identity, and each handle by reference.
+    private sealed class ExternalObjects : ISessionExternalObjects
+    {
+        private readonly Dictionary<VBRuntimeObjectId, (IExternalObjectOwner Owner, object Handle)> _bound = [];
+
+        public void Bind(VBRuntimeObjectId objectId, IExternalObjectOwner owner, object handle) => _bound[objectId] = (owner, handle);
+
+        public bool TryGet(VBRuntimeObjectId objectId, [NotNullWhen(true)] out IExternalObjectOwner? owner, [NotNullWhen(true)] out object? handle)
+        {
+            var found = _bound.TryGetValue(objectId, out var bound);
+            (owner, handle) = found ? bound : (null, null);
+            return found;
+        }
+
+        public bool TryFind(IExternalObjectOwner owner, object handle, out VBRuntimeObjectId objectId)
+        {
+            objectId = _bound.FirstOrDefault(entry => ReferenceEquals(entry.Value.Owner, owner) && ReferenceEquals(entry.Value.Handle, handle)).Key;
+            return !objectId.Equals(default(VBRuntimeObjectId));
+        }
+
+        public bool TryBeginListening(VBRuntimeObjectId objectId) => false;
+
+        public bool TryEndListening(VBRuntimeObjectId objectId) => false;
+
+        public void Release(VBRuntimeObjectId objectId)
+        {
+            if (_bound.Remove(objectId, out var bound))
+            {
+                bound.Owner.Release(bound.Handle);
+            }
+        }
+
+        public void ReleaseAll()
+        {
+            foreach (var objectId in _bound.Keys.ToList())
+            {
+                Release(objectId);
+            }
+        }
+    }
+
+    // a runtime whose let-coercion this library never needs: the calls here pass each argument as its parameter's type.
+    private sealed class NoCoercion : IExtensionRuntime
+    {
+        public IExtensionComparison Compare => throw new AssertFailedException("the library compares nothing");
+
+        public RuntimeSemanticsEvaluationResult LetCoerce(VBTypedValue value, VBType type)
+            => throw new AssertFailedException($"the library let-coerced a {value.TypeInfo.Name} to {type.Name}");
+
+        public void Report(string kind, string? message, SourceLocation callSite) => throw new AssertFailedException("the library reports nothing");
+    }
+
+    private readonly ExternalObjects _objects = new();
+    private IRuntimeSession _session = null!;
+    private IExternalCallProvider _provider = null!;
+
+    [TestInitialize]
+    public void Initialize()
+    {
+        _session = Substitute.For<IRuntimeSession>();
+        _session.ExternalObjects.Returns(_objects);
+        _session.Objects.CreateObject().Returns(_ => new VBRuntimeObjectId());
+        _provider = new RDWebLibraryFactory().Create(_session, new NoCoercion());
+    }
+
+    private static IRuntimeValue S(string value) => new VBStringValue(value).RuntimeValue;
+
+    private static IRuntimeValue L(int value) => new VBLongValue(value).RuntimeValue;
+
+    private static IRuntimeValue O(VBRuntimeObjectId value) => new VBObjectValue(value).RuntimeValue;
+
+    // a Variant parameter's argument, as the caller passes it: let-coerced ByVal to a Variant (MS-VBAL §5.3.1.11).
+    private static IRuntimeValue V(VBTypedValue value) => new VBVariantValue(value).RuntimeValue;
+
+    // RD-VBA's call of the member that key names, with the arguments in the order of its parameters (a class member's receiver first).
+    private RuntimeSemanticsEvaluationResult Call(string key, params IRuntimeValue[] arguments)
+    {
+        var request = new ExternalCallRequest(Members[key], arguments, CallSite);
+        Assert.IsTrue(_provider.CanDispatch(request), $"the library answers {key}");
+        return _provider.Dispatch(request, Substitute.For<IRuntimeSymbolResolver>());
+    }
+
+    private VBTypedValue Value(string key, params IRuntimeValue[] arguments)
+    {
+        var result = Call(key, arguments);
+        Assert.IsTrue(result.IsSuccess, $"{key} completes: {result.ErrorInfo?.Description}");
+        return result.Result!;
+    }
+
+    // an object a call returns: one of the session's, of the library's own.
+    private VBRuntimeObjectId ObjectOf(string key, params IRuntimeValue[] arguments)
+    {
+        var value = (VBObjectValue)Value(key, arguments);
+        Assert.IsTrue(_objects.TryGet(value.Value, out var owner, out _), $"what {key} returns is an object of the library's");
+        Assert.AreSame<object>(_provider, owner);
+        return value.Value;
+    }
+
+    private string StringOf(string key, params IRuntimeValue[] arguments) => ((VBStringValue)Value(key, arguments)).Value;
+
+    private int LongOf(string key, params IRuntimeValue[] arguments) => ((VBLongValue)Value(key, arguments)).Value;
+
+    private bool BooleanOf(string key, params IRuntimeValue[] arguments) => ((VBBooleanValue)Value(key, arguments)).Value.StoredValue != 0;
+
+    private void IsError5(string key, params IRuntimeValue[] arguments)
+    {
+        var result = Call(key, arguments);
+        Assert.IsTrue(result.IsError, $"{key} raises an error");
+        Assert.AreEqual(5, result.ErrorInfo!.ErrorId, "error 5, Invalid procedure call or argument");
+        Assert.AreEqual(CallSite, ((VBRuntimeErrorInfo)result.ErrorInfo).Location, "at the call");
+    }
+
+    // a result's status, location, detail and body.
+    private (int Status, string Location, string Detail, VBTypedValue Body) Parts(VBRuntimeObjectId result)
+        => (LongOf("RDWeb.Result.StatusCode/get", O(result)), StringOf("RDWeb.Result.Location/get", O(result)),
+            StringOf("RDWeb.Result.Detail/get", O(result)), Value("RDWeb.Result.Body/get", O(result)));
+
+    [TestMethod]
+    [DataRow("NoContent", 204, DisplayName = "NoContent")]
+    [DataRow("Forbid", 403, DisplayName = "Forbid")]
+    [DataRow("NotFound", 404, DisplayName = "NotFound")]
+    [DataRow("BadRequest", 400, DisplayName = "BadRequest, with no detail")]
+    [DataRow("Ok", 200, DisplayName = "Ok, with no value")]
+    public void EachResult_HasItsStatus_AndNoLocationDetailOrBody_WhenGivenNone(string function, int status)
+    {
+        var (code, location, detail, body) = Parts(ObjectOf($"RDWeb.Results.{function}/method"));
+
+        Assert.AreEqual(status, code);
+        Assert.AreEqual(string.Empty, location);
+        Assert.AreEqual(string.Empty, detail);
+        Assert.IsInstanceOfType<VBEmptyValue>(body, "a result with no body has Empty");
+    }
+
+    [TestMethod]
+    public void ACreated_HasItsLocationAndBody_ARedirectItsLocation_AndABadRequestItsDetail()
+    {
+        var created = Parts(ObjectOf("RDWeb.Results.Created/method", S("/api/orders/8"), V(new VBLongValue(8))));
+        var redirect = Parts(ObjectOf("RDWeb.Results.Redirect/method", S("/login")));
+        var badRequest = Parts(ObjectOf("RDWeb.Results.BadRequest/method", S("The quantity is negative.")));
+
+        Assert.AreEqual((201, "/api/orders/8", 8), (created.Status, created.Location, ((VBLongValue)created.Body).Value));
+        Assert.AreEqual((302, "/login"), (redirect.Status, redirect.Location));
+        Assert.AreEqual((400, "The quantity is negative."), (badRequest.Status, badRequest.Detail));
+    }
+
+    [TestMethod]
+    [DataRow(404, "No order 7.", "No order 7.", null, DisplayName = "a 4xx: its message is the detail")]
+    [DataRow(503, "Down.", "Down.", null, DisplayName = "a 5xx: its message is the detail")]
+    [DataRow(202, "Queued.", "", "Queued.", DisplayName = "any other: its message is the body")]
+    [DataRow(299, "", "", null, DisplayName = "any other, with no message: no body")]
+    [DataRow(100, "", "", null, DisplayName = "the least code")]
+    [DataRow(599, "", "", null, DisplayName = "the greatest code")]
+    public void AStatus_HasItsCode_ItsMessageTheDetailOfAnErrorAndTheBodyOfAnyOther(int code, string message, string detail, string? body)
+    {
+        var (status, _, given, answered) = Parts(ObjectOf("RDWeb.Results.Status/method", L(code), S(message)));
+
+        Assert.AreEqual(code, status);
+        Assert.AreEqual(detail, given);
+        Assert.AreEqual(body, (answered as VBStringValue)?.Value, "the body is the message, or Empty");
+    }
+
+    [TestMethod]
+    [DataRow(99, DisplayName = "below 100")]
+    [DataRow(600, DisplayName = "above 599")]
+    [DataRow(0, DisplayName = "0")]
+    [DataRow(-404, DisplayName = "a negative code")]
+    public void AStatusOutsideTheHttpCodes_IsError5(int code) => IsError5("RDWeb.Results.Status/method", L(code), S("x"));
+
+    [TestMethod]
+    public void ACreatedWithNoLocation_OrARedirectWithNoUrl_IsError5()
+    {
+        IsError5("RDWeb.Results.Created/method", S(string.Empty));
+        IsError5("RDWeb.Results.Redirect/method", S(string.Empty));
+    }
+
+    [TestMethod]
+    public void AResult_IsAnsweredAsOne_WithItsParts()
+    {
+        var result = ObjectOf("RDWeb.Results.Created/method", S("/api/orders/8"), V(new VBStringValue("made")));
+
+        var response = ObjectOf("RDWeb.Requests.ResponseOf/method", V(new VBObjectValue(result)));
+
+        Assert.IsTrue(BooleanOf("RDWeb.Response.IsResult/get", O(response)));
+        Assert.AreEqual(201, LongOf("RDWeb.Response.StatusCode/get", O(response)));
+        Assert.AreEqual("/api/orders/8", StringOf("RDWeb.Response.Location/get", O(response)));
+        Assert.AreEqual("made", ((VBStringValue)Value("RDWeb.Response.Body/get", O(response))).Value);
+    }
+
+    [TestMethod]
+    public void AnyOtherValue_IsAnsweredAsItsBody()
+    {
+        var response = ObjectOf("RDWeb.Requests.ResponseOf/method", V(new VBStringValue("order 7")));
+
+        Assert.IsFalse(BooleanOf("RDWeb.Response.IsResult/get", O(response)));
+        Assert.AreEqual("order 7", ((VBStringValue)Value("RDWeb.Response.Body/get", O(response))).Value);
+    }
+
+    [TestMethod]
+    public void AnObjectAResultHolds_IsAReferenceOfTheSession_LetGoOfWithTheResult()
+    {
+        var order = new VBRuntimeObjectId();
+
+        var result = ObjectOf("RDWeb.Results.Ok/method", V(new VBObjectValue(order)));
+
+        _session.Objects.Received(1).AddRef(order, Arg.Any<IBindingHandle>());
+        Assert.AreEqual(order, ((VBObjectValue)Value("RDWeb.Result.Body/get", O(result))).Value, "the body is the object");
+        _session.DidNotReceiveWithAnyArgs().ReleaseReference(default, null!);
+        _objects.Release(result);
+        _session.Received(1).ReleaseReference(order, Arg.Any<IBindingHandle>());
+    }
+
+    // the request as the host writes it (RDWebRequests.RequestOf).
+    private static string Request(JsonNode? user = null) => new JsonObject
+    {
+        ["method"] = "POST",
+        ["path"] = "/api/orders/12",
+        ["headers"] = new JsonObject { ["Content-Type"] = "application/json", ["X-Client"] = "tests, again" },
+        ["user"] = user,
+    }.ToJsonString();
+
+    [TestMethod]
+    public void TheContext_HasTheRequestsMethodPath_AndHeadersByNameInAnyCase()
+    {
+        var context = ObjectOf("RDWeb.Requests.ContextOf/method", S(Request()));
+
+        Assert.AreEqual("POST", StringOf("RDWeb.RequestContext.Method/get", O(context)));
+        Assert.AreEqual("/api/orders/12", StringOf("RDWeb.RequestContext.Path/get", O(context)));
+        Assert.AreEqual("application/json", StringOf("RDWeb.RequestContext.Header/method", O(context), S("content-type")));
+        Assert.AreEqual("tests, again", StringOf("RDWeb.RequestContext.Header/method", O(context), S("X-CLIENT")));
+        Assert.AreEqual(string.Empty, StringOf("RDWeb.RequestContext.Header/method", O(context), S("Accept")), "an absent header is empty");
+    }
+
+    [TestMethod]
+    public void TheUser_HasTheClaimsTheHostGave_AndIsOneObject()
+    {
+        var context = ObjectOf("RDWeb.Requests.ContextOf/method", S(Request(new JsonObject
+        {
+            ["isAuthenticated"] = true,
+            ["name"] = "ada",
+            ["claims"] = new JsonArray(
+                new JsonObject { ["type"] = "email", ["value"] = "ada@example.com" },
+                new JsonObject { ["type"] = "role", ["value"] = "Admin" },
+                new JsonObject { ["type"] = "email", ["value"] = "second@example.com" }),
+        })));
+
+        var user = ObjectOf("RDWeb.RequestContext.User/get", O(context));
+
+        Assert.AreEqual(user, ObjectOf("RDWeb.RequestContext.User/get", O(context)), "the context's user is the same object each time (Is)");
+        Assert.IsTrue(BooleanOf("RDWeb.ClaimsUser.IsAuthenticated/get", O(user)));
+        Assert.AreEqual("ada", StringOf("RDWeb.ClaimsUser.Name/get", O(user)));
+        Assert.AreEqual("ada@example.com", StringOf("RDWeb.ClaimsUser.Claim/method", O(user), S("email")), "the first claim of the type");
+        Assert.AreEqual(string.Empty, StringOf("RDWeb.ClaimsUser.Claim/method", O(user), S("Email")), "claim types are case-sensitive");
+        Assert.IsTrue(BooleanOf("RDWeb.ClaimsUser.IsInRole/method", O(user), S("Admin")));
+        Assert.IsFalse(BooleanOf("RDWeb.ClaimsUser.IsInRole/method", O(user), S("admin")), "roles are case-sensitive");
+    }
+
+    [TestMethod]
+    public void ARequestWithNoUser_IsNotAuthenticated_AndHasNoClaim()
+    {
+        var user = ObjectOf("RDWeb.RequestContext.User/get", O(ObjectOf("RDWeb.Requests.ContextOf/method", S(Request()))));
+
+        Assert.IsFalse(BooleanOf("RDWeb.ClaimsUser.IsAuthenticated/get", O(user)));
+        Assert.AreEqual(string.Empty, StringOf("RDWeb.ClaimsUser.Name/get", O(user)));
+        Assert.AreEqual(string.Empty, StringOf("RDWeb.ClaimsUser.Claim/method", O(user), S("email")));
+        Assert.IsFalse(BooleanOf("RDWeb.ClaimsUser.IsInRole/method", O(user), S("role")));
+    }
+
+    private VBRuntimeObjectId Builder(JsonObject? configuration = null)
+        => ObjectOf("RDWeb.Startup.CreateBuilder/method", S((configuration ?? []).ToJsonString()));
+
+    private JsonObject RecordedBy(VBRuntimeObjectId builder) => JsonNode.Parse(StringOf("RDWeb.Startup.Recorded/method", O(builder)))!.AsObject();
+
+    [TestMethod]
+    public void ServicesSchemesPoliciesAndFilters_AreRecorded_EachInTheOrderItWasAdded()
+    {
+        var builder = Builder();
+        var services = ObjectOf("RDWeb.WebApplicationBuilder.Services/get", O(builder));
+        var authentication = ObjectOf("RDWeb.WebApplicationBuilder.Authentication/get", O(builder));
+        var authorization = ObjectOf("RDWeb.WebApplicationBuilder.Authorization/get", O(builder));
+
+        Value("RDWeb.ServiceCollection.AddSingleton/method", O(services), S("IClock"), S("Services.MakeClock"));
+        Value("RDWeb.ServiceCollection.AddTransient/method", O(services), S("IAudit"), S("Services.MakeAudit"));
+        Value("RDWeb.ServiceCollection.AddScoped/method", O(services), S("IOrders"), S("Services.MakeOrders"));
+        Value("RDWeb.AuthenticationBuilder.OpenIdConnect/method", O(authentication), S("Default"));
+        Value("RDWeb.AuthenticationBuilder.Cookies/method", O(authentication), S("Session"));
+        Value("RDWeb.AuthorizationBuilder.AddPolicy/method", O(authorization), S("Admins"), S("Admin"), S(string.Empty), S(string.Empty));
+        Value("RDWeb.AuthorizationBuilder.AddPolicy/method", O(authorization), S("Staff"), S(string.Empty), S("department"), S("Sales"));
+        Value("RDWeb.WebApplicationBuilder.UseFilter/method", O(builder), S("Filters.Audit"));
+        Value("RDWeb.WebApplicationBuilder.UseFilter/method", O(builder), S("Filters.Limit"));
+
+        var recorded = RecordedBy(builder);
+
+        Assert.AreEqual(
+            """[{"name":"IClock","lifetime":"Singleton","factory":"Services.MakeClock"},"""
+            + """{"name":"IAudit","lifetime":"Transient","factory":"Services.MakeAudit"},"""
+            + """{"name":"IOrders","lifetime":"Scoped","factory":"Services.MakeOrders"}]""", recorded["services"]!.ToJsonString());
+        Assert.AreEqual("""[{"scheme":"OpenIdConnect","name":"Default"},{"scheme":"Cookies","name":"Session"}]""", recorded["authentication"]!.ToJsonString());
+        Assert.AreEqual("""[{"name":"Admins","requiredRole":"Admin","requiredClaim":"","claimValue":""},"""
+            + """{"name":"Staff","requiredRole":"","requiredClaim":"department","claimValue":"Sales"}]""", recorded["policies"]!.ToJsonString());
+        Assert.AreEqual("""["Filters.Audit","Filters.Limit"]""", recorded["filters"]!.ToJsonString());
+        Assert.AreEqual(services, ObjectOf("RDWeb.WebApplicationBuilder.Services/get", O(builder)), "the builder's services are one object");
+    }
+
+    [TestMethod]
+    public void ABuilderThatRecordsNothing_RecordsEmptyLists()
+        => Assert.AreEqual("""{"services":[],"authentication":[],"policies":[],"filters":[]}""", RecordedBy(Builder()).ToJsonString());
+
+    [TestMethod]
+    [DataRow("", "Services.MakeClock", DisplayName = "no name")]
+    [DataRow("IClock", "", DisplayName = "no factory")]
+    public void AServiceWithNoNameOrNoFactory_IsError5(string name, string factory)
+        => IsError5("RDWeb.ServiceCollection.AddScoped/method", O(ObjectOf("RDWeb.WebApplicationBuilder.Services/get", O(Builder()))), S(name), S(factory));
+
+    [TestMethod]
+    [DataRow("", "Admin", "", "", DisplayName = "no name")]
+    [DataRow("Admins", "", "", "", DisplayName = "neither a role nor a claim")]
+    [DataRow("Staff", "Admin", "", "Sales", DisplayName = "a claim value without its claim")]
+    public void APolicyItCannotMeet_IsError5(string name, string role, string claim, string value)
+        => IsError5("RDWeb.AuthorizationBuilder.AddPolicy/method", O(ObjectOf("RDWeb.WebApplicationBuilder.Authorization/get", O(Builder()))),
+            S(name), S(role), S(claim), S(value));
+
+    [TestMethod]
+    public void AFilterOrASchemeWithNoName_IsError5()
+    {
+        var builder = Builder();
+        IsError5("RDWeb.WebApplicationBuilder.UseFilter/method", O(builder), S(string.Empty));
+        IsError5("RDWeb.AuthenticationBuilder.Cookies/method", O(ObjectOf("RDWeb.WebApplicationBuilder.Authentication/get", O(builder))), S(string.Empty));
+    }
+
+    [TestMethod]
+    public void TheConfiguration_ReadsAKeyInAnyCase_AndIsEmptyForAKeyItHasNot()
+    {
+        var configuration = ObjectOf("RDWeb.WebApplicationBuilder.Configuration/get", O(Builder(new JsonObject { ["RDWeb:App:Name"] = "Orders" })));
+
+        Assert.AreEqual("Orders", ((VBStringValue)Value("RDWeb.Configuration.Item/get", O(configuration), S("rdweb:app:name"))).Value);
+        Assert.IsInstanceOfType<VBEmptyValue>(Value("RDWeb.Configuration.Item/get", O(configuration), S("RDWeb:App:Port")));
+    }
+
+    [TestMethod]
+    public void ACallOfAnotherLibrary_IsNotTheLibrarys()
+    {
+        var member = (VBTypeMemberSymbol)Members["RDWeb.Results.Ok/method"].With(SymbolProperties.ExternalTarget, "RDTest.Assert.IsTrue/method");
+        var request = new ExternalCallRequest(member, [], CallSite);
+
+        Assert.IsFalse(_provider.CanDispatch(request));
+    }
+}
