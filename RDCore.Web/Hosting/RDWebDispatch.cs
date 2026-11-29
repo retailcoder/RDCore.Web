@@ -18,12 +18,14 @@ internal sealed class RDWebDispatch(ProgramInvocation template, ImmutableArray<P
 
     public const string RequestsModule = "RDWeb.Requests";
 
-    // the request's run: its context made from the request first, then the template's calls, with the procedure's arguments the request bound.
+    // the request's run: its context made from the request first, then the template's calls, with the procedure's arguments the request bound. The
+    // library reads the request from its JSON text.
     public ProgramInvocation InvocationOf(JsonObject request, IReadOnlyDictionary<string, JsonNode?> arguments)
         => template with
         {
             Arguments = arguments,
-            Calls = [new ProgramCall(RequestCall, RequestsModule, "ContextOf", [new ProgramValueArgument("request", request)]), .. calls],
+            Calls = [new ProgramCall(RequestCall, RequestsModule, "ContextOf", [new ProgramValueArgument("request", JsonValue.Create(request.ToJsonString()))]),
+                .. calls],
         };
 
     // the template, for the tests: the calls after the request's.

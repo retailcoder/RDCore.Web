@@ -1,0 +1,546 @@
+{
+  "formatVersion": 7,
+  "name": "RDWeb",
+  "description": "RD-VBA web controllers, served by RDCore.Web",
+  "classes": [
+    {
+      "name": "Result",
+      "description": "A response that an action, a filter or a hook gives: a status, and the location, detail and body that go with it. Results makes one.",
+      "members": [
+        {
+          "name": "StatusCode",
+          "kind": "propertyGet",
+          "type": "Long",
+          "description": "The response\u0027s HTTP status code."
+        },
+        {
+          "name": "Location",
+          "kind": "propertyGet",
+          "type": "String",
+          "description": "The address a redirection or a created resource is at: the response\u0027s Location header. An empty string for any other result."
+        },
+        {
+          "name": "Detail",
+          "kind": "propertyGet",
+          "type": "String",
+          "description": "What a client did wrong, in the problem details of a 4xx or a 5xx response. An empty string for any other result."
+        },
+        {
+          "name": "Body",
+          "kind": "propertyGet",
+          "type": "Variant",
+          "description": "The value that the response\u0027s body is the JSON of; Empty when the response has no body."
+        }
+      ]
+    },
+    {
+      "name": "RequestContext",
+      "description": "The request a controller is handling, and the user it is made by: a factory takes it as a parameter, and so does an action.",
+      "members": [
+        {
+          "name": "Method",
+          "kind": "propertyGet",
+          "type": "String",
+          "description": "The request\u0027s HTTP method: GET, POST."
+        },
+        {
+          "name": "Path",
+          "kind": "propertyGet",
+          "type": "String",
+          "description": "The request\u0027s path, from the application\u0027s root: /api/orders/12."
+        },
+        {
+          "name": "User",
+          "kind": "propertyGet",
+          "type": "ClaimsUser",
+          "description": "The user the request is made by."
+        },
+        {
+          "name": "Header",
+          "type": "String",
+          "description": "A request header\u0027s value, by its name in any case; a repeated header\u0027s values joined by commas. An empty string when absent.",
+          "parameters": [
+            {
+              "name": "Name",
+              "type": "String",
+              "isByVal": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ClaimsUser",
+      "description": "The user a request is made by, from the claims its authentication gave: no claims, and not authenticated, when it gave none.",
+      "members": [
+        {
+          "name": "IsAuthenticated",
+          "kind": "propertyGet",
+          "type": "Boolean",
+          "description": "Whether the request\u0027s authentication signed a user in."
+        },
+        {
+          "name": "Name",
+          "kind": "propertyGet",
+          "type": "String",
+          "description": "The user\u0027s name, as the identity provider gives it; an empty string when there is none."
+        },
+        {
+          "name": "Claim",
+          "type": "String",
+          "description": "The value of the user\u0027s first claim of a type, such as email; an empty string when there is none. Types are case-sensitive.",
+          "parameters": [
+            {
+              "name": "ClaimType",
+              "type": "String",
+              "isByVal": true
+            }
+          ]
+        },
+        {
+          "name": "IsInRole",
+          "type": "Boolean",
+          "description": "Whether the user has a role: a claim of the type role whose value is the role. Roles are case-sensitive.",
+          "parameters": [
+            {
+              "name": "Role",
+              "type": "String",
+              "isByVal": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "WebApplicationBuilder",
+      "description": "What Program.Run is given: it records the application\u0027s services and middleware, which the host builds the application from at startup.",
+      "members": [
+        {
+          "name": "Services",
+          "kind": "propertyGet",
+          "type": "ServiceCollection",
+          "description": "The services the application\u0027s factories take."
+        },
+        {
+          "name": "Authentication",
+          "kind": "propertyGet",
+          "type": "AuthenticationBuilder",
+          "description": "The authentication schemes that sign users in."
+        },
+        {
+          "name": "Authorization",
+          "kind": "propertyGet",
+          "type": "AuthorizationBuilder",
+          "description": "The policies that \u0027@Authorize names."
+        },
+        {
+          "name": "Configuration",
+          "kind": "propertyGet",
+          "type": "Configuration",
+          "description": "The host\u0027s configuration, read-only."
+        },
+        {
+          "name": "UseFilter",
+          "description": "Adds a Module.Function run before each controller, in order: given the RequestContext, it returns Nothing or a result.",
+          "parameters": [
+            {
+              "name": "Filter",
+              "type": "String",
+              "isByVal": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ServiceCollection",
+      "description": "The services Program.Run registers: each one a name, a lifetime, and the function that makes one.",
+      "members": [
+        {
+          "name": "AddTransient",
+          "description": "Registers a service made for each parameter that needs it: name is a parameter\u0027s type, factory a Module.Function.",
+          "parameters": [
+            {
+              "name": "Name",
+              "type": "String",
+              "isByVal": true
+            },
+            {
+              "name": "Factory",
+              "type": "String",
+              "isByVal": true
+            }
+          ]
+        },
+        {
+          "name": "AddScoped",
+          "description": "Registers a service made once per request: name is the type a parameter declares, factory a Module.Function that returns one.",
+          "parameters": [
+            {
+              "name": "Name",
+              "type": "String",
+              "isByVal": true
+            },
+            {
+              "name": "Factory",
+              "type": "String",
+              "isByVal": true
+            }
+          ]
+        },
+        {
+          "name": "AddSingleton",
+          "description": "Registers a service made once per machine: name is the type a parameter declares, factory a Module.Function that returns one.",
+          "parameters": [
+            {
+              "name": "Name",
+              "type": "String",
+              "isByVal": true
+            },
+            {
+              "name": "Factory",
+              "type": "String",
+              "isByVal": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Configuration",
+      "description": "The host\u0027s configuration, read-only: its values by key, the sections joined by colons, as ASP.NET\u0027s configuration names them.",
+      "members": [
+        {
+          "name": "Item",
+          "kind": "propertyGet",
+          "type": "Variant",
+          "dispId": 0,
+          "description": "A value of the host\u0027s configuration, by its key in any case: RDWeb:Pool:Size. Empty when the configuration has no such key.",
+          "parameters": [
+            {
+              "name": "Key",
+              "type": "String",
+              "isByVal": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "AuthenticationBuilder",
+      "description": "The authentication schemes Program.Run turns on; each one\u0027s options are the host\u0027s configuration section RDWeb:Authentication:\u003Cname\u003E.",
+      "members": [
+        {
+          "name": "OpenIdConnect",
+          "description": "Signs users in through an OpenID Connect provider, with a cookie session; options from RDWeb:Authentication:\u003Cname\u003E.",
+          "parameters": [
+            {
+              "name": "Name",
+              "type": "String",
+              "isByVal": true
+            }
+          ]
+        },
+        {
+          "name": "Cookies",
+          "description": "Keeps a signed-in user in a cookie; its options are the host\u0027s RDWeb:Authentication:\u003Cname\u003E.",
+          "parameters": [
+            {
+              "name": "Name",
+              "type": "String",
+              "isByVal": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "AuthorizationBuilder",
+      "description": "The authorization policies that Program.Run adds, each one named by the \u0027@Authorize annotations that require it.",
+      "members": [
+        {
+          "name": "AddPolicy",
+          "description": "Adds a policy met by the role and the claim given. Error 5 for no name, no role and no claim, or a value without a claim.",
+          "parameters": [
+            {
+              "name": "Name",
+              "type": "String",
+              "isByVal": true
+            },
+            {
+              "name": "RequiredRole",
+              "type": "String",
+              "isByVal": true,
+              "isOptional": true,
+              "defaultValue": "\u0022\u0022"
+            },
+            {
+              "name": "RequiredClaim",
+              "type": "String",
+              "isByVal": true,
+              "isOptional": true,
+              "defaultValue": "\u0022\u0022"
+            },
+            {
+              "name": "ClaimValue",
+              "type": "String",
+              "isByVal": true,
+              "isOptional": true,
+              "defaultValue": "\u0022\u0022"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "IController",
+      "description": "What a controller\u0027s factory returns: an interface with no members, which a factory-made controller names in Implements."
+    },
+    {
+      "name": "IRequestHook",
+      "description": "A controller that implements it is called after its factory and before its action.",
+      "members": [
+        {
+          "name": "OnRequest",
+          "type": "Result",
+          "description": "Runs before the action: Nothing lets the request go on, and a result is the response, which ends it.",
+          "parameters": [
+            {
+              "name": "Request",
+              "type": "RequestContext",
+              "isByVal": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "IErrorHook",
+      "description": "A controller that implements it is called when its action raises an unhandled run-time error.",
+      "members": [
+        {
+          "name": "OnError",
+          "type": "Result",
+          "description": "Runs on the action\u0027s unhandled error: Nothing answers with the error\u0027s problem details, and a result is the response.",
+          "parameters": [
+            {
+              "name": "Request",
+              "type": "RequestContext",
+              "isByVal": true
+            },
+            {
+              "name": "Number",
+              "type": "Long",
+              "isByVal": true
+            },
+            {
+              "name": "Description",
+              "type": "String",
+              "isByVal": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Response",
+      "description": "What the host answers for the value an action, a filter or a hook returned: a result\u0027s parts, or the value as the body.",
+      "isHidden": true,
+      "members": [
+        {
+          "name": "IsResult",
+          "kind": "propertyGet",
+          "type": "Boolean",
+          "description": "Whether the value was a result."
+        },
+        {
+          "name": "StatusCode",
+          "kind": "propertyGet",
+          "type": "Long",
+          "description": "The result\u0027s status code; 0 for a value that is not a result."
+        },
+        {
+          "name": "Location",
+          "kind": "propertyGet",
+          "type": "String",
+          "description": "The result\u0027s location; an empty string for a value that is not a result."
+        },
+        {
+          "name": "Detail",
+          "kind": "propertyGet",
+          "type": "String",
+          "description": "The result\u0027s detail; an empty string for a value that is not a result."
+        },
+        {
+          "name": "Body",
+          "kind": "propertyGet",
+          "type": "Variant",
+          "description": "The result\u0027s body, or the value itself when it is not a result."
+        }
+      ]
+    }
+  ],
+  "modules": [
+    {
+      "name": "Results",
+      "description": "The responses that an action, a filter or a hook gives instead of a value.",
+      "members": [
+        {
+          "name": "Ok",
+          "type": "Result",
+          "description": "200 OK, with the value as the body\u0027s JSON when one is given.",
+          "parameters": [
+            {
+              "name": "Value",
+              "type": "Variant",
+              "isByVal": true,
+              "isOptional": true
+            }
+          ]
+        },
+        {
+          "name": "Created",
+          "type": "Result",
+          "description": "201 Created: the resource is at location, and the value, when one is given, is the body\u0027s JSON.",
+          "parameters": [
+            {
+              "name": "Location",
+              "type": "String",
+              "isByVal": true
+            },
+            {
+              "name": "Value",
+              "type": "Variant",
+              "isByVal": true,
+              "isOptional": true
+            }
+          ]
+        },
+        {
+          "name": "NoContent",
+          "type": "Result",
+          "description": "204 No Content."
+        },
+        {
+          "name": "BadRequest",
+          "type": "Result",
+          "description": "400 Bad Request, with problem details that say what the client did wrong, when detail is given.",
+          "parameters": [
+            {
+              "name": "Detail",
+              "type": "String",
+              "isByVal": true,
+              "isOptional": true,
+              "defaultValue": "\u0022\u0022"
+            }
+          ]
+        },
+        {
+          "name": "Forbid",
+          "type": "Result",
+          "description": "403 Forbidden: the user is known, and may not do this."
+        },
+        {
+          "name": "NotFound",
+          "type": "Result",
+          "description": "404 Not Found."
+        },
+        {
+          "name": "Status",
+          "type": "Result",
+          "description": "The code, 100 to 599 (error 5 otherwise), with the message: the detail of a 4xx or a 5xx, the body of any other.",
+          "parameters": [
+            {
+              "name": "Code",
+              "type": "Long",
+              "isByVal": true
+            },
+            {
+              "name": "Message",
+              "type": "String",
+              "isByVal": true,
+              "isOptional": true,
+              "defaultValue": "\u0022\u0022"
+            }
+          ]
+        },
+        {
+          "name": "Redirect",
+          "type": "Result",
+          "description": "302 Found: the client is sent to url.",
+          "parameters": [
+            {
+              "name": "Url",
+              "type": "String",
+              "isByVal": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Requests",
+      "description": "What the host calls for each request, around the controller: workspace code does not call it.",
+      "members": [
+        {
+          "name": "ContextOf",
+          "type": "RequestContext",
+          "description": "The request\u0027s context, from the host\u0027s request: the JSON text of an object of method, path, headers and user.",
+          "isHidden": true,
+          "parameters": [
+            {
+              "name": "Request",
+              "type": "String",
+              "isByVal": true
+            }
+          ]
+        },
+        {
+          "name": "ResponseOf",
+          "type": "Response",
+          "description": "What the host answers for a value an action, filter or hook returned: a result\u0027s parts, or the value as the body.",
+          "isHidden": true,
+          "parameters": [
+            {
+              "name": "Value",
+              "type": "Variant",
+              "isByVal": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Startup",
+      "description": "What the host calls at startup, before and after the workspace\u0027s Program.Run: workspace code does not call it.",
+      "members": [
+        {
+          "name": "CreateBuilder",
+          "type": "WebApplicationBuilder",
+          "description": "A builder for Program.Run, over the host\u0027s configuration values: the JSON text of an object of strings by key.",
+          "isHidden": true,
+          "parameters": [
+            {
+              "name": "Configuration",
+              "type": "String",
+              "isByVal": true
+            }
+          ]
+        },
+        {
+          "name": "Recorded",
+          "type": "String",
+          "description": "What Program.Run recorded with the builder, as JSON text: services, authentication schemes, policies and filters.",
+          "isHidden": true,
+          "parameters": [
+            {
+              "name": "Builder",
+              "type": "WebApplicationBuilder",
+              "isByVal": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

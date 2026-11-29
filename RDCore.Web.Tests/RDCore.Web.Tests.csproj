@@ -13,9 +13,11 @@
     <PackageReference Include="NSubstitute" Version="6.2.0" />
   </ItemGroup>
 
-  <!-- the compositions `rdc compose` wrote from the RD-VBA projects of library/, which the hosted tests serve: Fixtures/Compose-Fixtures.ps1 rewrites them. -->
+  <!-- the compositions `rdc compose` wrote from the RD-VBA projects of Samples/, which the hosted tests serve, and the descriptions of the libraries they
+       reference, which a composition's load reads from the Symbols folder beside it: Fixtures/Compose-Fixtures.ps1 rewrites them. -->
   <ItemGroup>
     <None Include="Fixtures\**\*.rdcomposition" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\Symbols\*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

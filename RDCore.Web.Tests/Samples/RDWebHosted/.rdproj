@@ -2,16 +2,18 @@
   "Version": "0.1.0",
   "Configuration": [],
   "ProjectInfo": {
-    "Name": "RDWebPlain",
+    "Name": "RDWebHosted",
     "Modules": [
       {
-        "RelativeUri": "StatusController.cls"
+        "RelativeUri": "OrderLine.cls"
+      },
+      {
+        "RelativeUri": "OrdersController.cls"
       }
     ],
     "References": [
       {
-        "Name": "RDWeb",
-        "IsProject": true
+        "Name": "RDWeb"
       }
     ],
     "OtherFiles": [],

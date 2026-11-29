@@ -8,7 +8,7 @@ using System.Text.Json.Nodes;
 namespace RDCore.Web.Tests.Host;
 
 /// <summary>
-/// RD-VBA controllers served by the host: the composition <c>rdc compose</c> wrote from <c>library/RDWebHosted</c>, loaded as the host loads any, and each
+/// RD-VBA controllers served by the host: the composition <c>rdc compose</c> wrote from <c>Samples/RDWebHosted</c>, loaded as the host loads any, and each
 /// request run by the RD-VBA runtime on a machine of the program. <c>OrdersController</c> is a class with a default instance, made by its <c>Create</c>.
 /// </summary>
 [TestClass]
