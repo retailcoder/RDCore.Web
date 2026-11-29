@@ -44,9 +44,15 @@ public sealed class RDWebHostedControllerTests
         await s_host.DisposeAsync();
     }
 
-    private async Task<(HttpStatusCode Status, string? MediaType, string Body)> SendAsync(HttpMethod method, string path, string? json = null)
+    private async Task<(HttpStatusCode Status, string? MediaType, string Body)> SendAsync(HttpMethod method, string path, string? json = null,
+        string? client = null)
     {
         using var message = new HttpRequestMessage(method, path);
+        if (client is not null)
+        {
+            message.Headers.Add("X-Client", client);
+        }
+
         if (json is not null)
         {
             message.Content = new StringContent(json, Encoding.UTF8, "application/json");
@@ -163,5 +169,35 @@ public sealed class RDWebHostedControllerTests
         Assert.AreEqual(HttpStatusCode.Accepted, status);
         Assert.AreEqual("application/json", mediaType);
         Assert.AreEqual("Order 12 is queued.", (string?)JsonNode.Parse(body));
+    }
+
+    // HookedController Implements RDWeb.IRequestHook and RDWeb.IErrorHook: the host calls each through the interface of the RDWeb library.
+    [TestMethod]
+    public async Task ARequestHookThatGivesAResult_IsTheResponse_AndTheActionDoesNotRun()
+    {
+        var (status, mediaType, body) = await SendAsync(HttpMethod.Get, "api/hooked/ratio/0");
+
+        Assert.AreEqual(HttpStatusCode.BadRequest, status, "with no X-Client header, OnRequest answers before the action's division by zero");
+        Assert.AreEqual("application/problem+json", mediaType);
+        Assert.AreEqual("X-Client is missing.", (string?)JsonNode.Parse(body)!["detail"]);
+    }
+
+    [TestMethod]
+    public async Task ARequestHookThatGivesNothing_LetsTheActionRun()
+    {
+        var (status, _, body) = await SendAsync(HttpMethod.Get, "api/hooked/ratio/4", client: "tests");
+
+        Assert.AreEqual(HttpStatusCode.OK, status);
+        Assert.AreEqual(0.25, (double?)JsonNode.Parse(body));
+    }
+
+    [TestMethod]
+    public async Task AnErrorHook_AnswersTheActionsRunTimeError_WithItsNumberAndTheRequestsPath()
+    {
+        var (status, mediaType, body) = await SendAsync(HttpMethod.Get, "api/hooked/ratio/0", client: "tests");
+
+        Assert.AreEqual((HttpStatusCode)422, status, "OnError's result, where a controller with no error hook answers 500");
+        Assert.AreEqual("application/problem+json", mediaType);
+        StringAssert.StartsWith((string?)JsonNode.Parse(body)!["detail"], "Error 11 at /api/hooked/ratio/0: ", "1 / 0 is error 11, division by zero");
     }
 }

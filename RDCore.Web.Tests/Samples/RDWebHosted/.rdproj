@@ -5,6 +5,9 @@
     "Name": "RDWebHosted",
     "Modules": [
       {
+        "RelativeUri": "HookedController.cls"
+      },
+      {
         "RelativeUri": "OrderLine.cls"
       },
       {
