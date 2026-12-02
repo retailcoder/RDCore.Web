@@ -245,7 +245,7 @@ public sealed class RDWebMachinePool : IAsyncDisposable
             return;
         }
 
-        // a reset that has not ended is abandoned with its machine.
+        // the reset timeout cancels the reset; one that has not ended the stop timeout after that is abandoned with its machine.
         await using var deadline = new MachineDeadline(_options.ResetTimeout, _options.StopTimeout, _time, CancellationToken.None);
         var resetting = ResetOnAsync(pooled.Machine, deadline.Token);
         if (!await deadline.EndsInTimeAsync(resetting).ConfigureAwait(false))
