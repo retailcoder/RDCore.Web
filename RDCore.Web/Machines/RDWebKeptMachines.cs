@@ -1,6 +1,5 @@
 using RDCore.SDK.Platform.Protocol;
 using RDCore.SDK.Runtime.Hosting;
-using System.Collections.Concurrent;
 
 namespace RDCore.Web.Machines;
 
@@ -28,7 +27,7 @@ public sealed class RDWebKeptMachines : IAsyncDisposable
     private readonly RDWebKeptMachinesOptions _options;
     private readonly TimeProvider _time;
     private readonly Dictionary<string, Kept> _kept = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<Task, bool> _pending = new();
+    private readonly MachineWork _work = new();
     private readonly Lock _gate = new();
     private bool _disposed;
 
@@ -102,12 +101,7 @@ public sealed class RDWebKeptMachines : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(key);
 
-        // every deadline of the request is set before anything waits, so that each one runs from the request's arrival.
-        using var deadline = new CancellationTokenSource(_options.RequestTimeout, _time);
-        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
-        using var answered = new CancellationTokenSource();
-        var abandonment = Task.Delay(_options.RequestTimeout + _options.StopTimeout, _time, answered.Token);
-
+        await using var deadline = new MachineDeadline(_options.RequestTimeout, _options.StopTimeout, _time, cancellationToken);
         Kept? kept;
         lock (_gate)
         {
@@ -141,9 +135,9 @@ public sealed class RDWebKeptMachines : IAsyncDisposable
             {
                 try
                 {
-                    kept.Machine = await _program.CreateMachineAsync(request.Token).ConfigureAwait(false);
+                    kept.Machine = await _program.CreateMachineAsync(deadline.Token).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException) when (deadline.Expired)
                 {
                     Remove(kept);
                     return Served(ProgramInvocationResult.Ended(ExecutionOutcome.Refused, RDWebResources.Pool_NoMachineInTime));
@@ -160,9 +154,9 @@ public sealed class RDWebKeptMachines : IAsyncDisposable
             {
                 try
                 {
-                    await kept.Turn.WaitAsync(request.Token).ConfigureAwait(false);
+                    await kept.Turn.WaitAsync(deadline.Token).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException) when (deadline.Expired)
                 {
                     return Served(ProgramInvocationResult.Ended(ExecutionOutcome.Refused, RDWebResources.Pool_NoMachineInTime));
                 }
@@ -177,11 +171,11 @@ public sealed class RDWebKeptMachines : IAsyncDisposable
             }
 
             var machine = kept.Machine!;
-            var invoking = InvokeOnAsync(machine, invocation, request.Token);
-            if (await Task.WhenAny(invoking, abandonment).ConfigureAwait(false) != invoking)
+            var invoking = MachineWork.InvokeOnAsync(machine, invocation, deadline.Token);
+            if (!await deadline.EndsInTimeAsync(invoking).ConfigureAwait(false))
             {
                 Remove(kept);
-                _ = DisposeOnceEndedAsync(machine, invoking);
+                _ = MachineWork.DisposeOnceEndedAsync(machine, invoking);
                 cancellationToken.ThrowIfCancellationRequested();
                 return Served(ProgramInvocationResult.Ended(ExecutionOutcome.Interrupted, RDWebResources.Pool_MachineDidNotStop));
             }
@@ -194,7 +188,7 @@ public sealed class RDWebKeptMachines : IAsyncDisposable
             catch
             {
                 Remove(kept);
-                Track(DisposeQuietlyAsync(machine));
+                _work.Track(MachineWork.DisposeQuietlyAsync(machine));
                 throw;
             }
 
@@ -202,14 +196,13 @@ public sealed class RDWebKeptMachines : IAsyncDisposable
             if (result.Outcome is not (ExecutionOutcome.Completed or ExecutionOutcome.RuntimeError or ExecutionOutcome.NotFound))
             {
                 Remove(kept);
-                Track(DisposeQuietlyAsync(machine));
+                _work.Track(MachineWork.DisposeQuietlyAsync(machine));
             }
 
             return Served(result);
         }
         finally
         {
-            await answered.CancelAsync().ConfigureAwait(false);
             if (holds)
             {
                 if (!IsGone(kept))
@@ -251,7 +244,7 @@ public sealed class RDWebKeptMachines : IAsyncDisposable
             kept.Idle?.Dispose();
             if (await kept.Turn.WaitAsync(0).ConfigureAwait(false))
             {
-                await DisposeQuietlyAsync(kept.Machine).ConfigureAwait(false);
+                await MachineWork.DisposeQuietlyAsync(kept.Machine).ConfigureAwait(false);
                 kept.Turn.Release();
             }
             else
@@ -261,14 +254,10 @@ public sealed class RDWebKeptMachines : IAsyncDisposable
             }
         }
 
-        await Task.WhenAll(_pending.Keys).ConfigureAwait(false);
+        await _work.WhenAllAsync().ConfigureAwait(false);
     }
 
     private static RDWebKeptMachineAnswer Served(ProgramInvocationResult result) => new(RDWebKeptMachineStatus.Served, result);
-
-    // a machine that throws as it is called is a machine whose invocation threw.
-    private static async Task<ProgramInvocationResult> InvokeOnAsync(IProgramMachine machine, ProgramInvocation invocation, CancellationToken token)
-        => await machine.InvokeAsync(invocation, token).ConfigureAwait(false);
 
     private bool IsGone(Kept kept)
     {
@@ -309,15 +298,8 @@ public sealed class RDWebKeptMachines : IAsyncDisposable
         kept.Turn.Release();
         if (expires)
         {
-            Track(DisposeQuietlyAsync(kept.Machine));
+            _work.Track(MachineWork.DisposeQuietlyAsync(kept.Machine));
         }
-    }
-
-    private void Track(Task work)
-    {
-        _pending.TryAdd(work, true);
-        _ = work.ContinueWith(done => _pending.TryRemove(done, out _), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
     }
 
     private static async Task DisposeWhenFreeAsync(Kept kept)
@@ -326,38 +308,7 @@ public sealed class RDWebKeptMachines : IAsyncDisposable
 
         // a machine made after the registry was disposed has an idle timer made after it too.
         kept.Idle?.Dispose();
-        await DisposeQuietlyAsync(kept.Machine).ConfigureAwait(false);
+        await MachineWork.DisposeQuietlyAsync(kept.Machine).ConfigureAwait(false);
         kept.Turn.Release();
-    }
-
-    private static async Task DisposeOnceEndedAsync(IProgramMachine machine, Task pending)
-    {
-        try
-        {
-            await pending.ConfigureAwait(false);
-        }
-        catch (Exception)
-        {
-            // how the abandoned machine's work ended does not matter: the machine goes either way.
-        }
-
-        await DisposeQuietlyAsync(machine).ConfigureAwait(false);
-    }
-
-    // a machine that fails as it is disposed is gone all the same: nothing of it is used again. A machine still being made has nothing to dispose.
-    private static async Task DisposeQuietlyAsync(IProgramMachine? machine)
-    {
-        if (machine is null)
-        {
-            return;
-        }
-
-        try
-        {
-            await machine.DisposeAsync().ConfigureAwait(false);
-        }
-        catch (Exception)
-        {
-        }
     }
 }
