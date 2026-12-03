@@ -26,6 +26,13 @@ internal sealed class ScriptedMachine(Func<ProgramInvocation, CancellationToken,
 
     public Task Disposed => _disposed.Task;
 
+    // the wait for a disposal is bounded far beyond any disposal, so that a machine never disposed fails the test, with its message, rather than hangs it.
+    public async Task AssertDisposedAsync(string message, CancellationToken cancellationToken)
+    {
+        var first = await Task.WhenAny(Disposed, Task.Delay(TimeSpan.FromSeconds(30), cancellationToken)).ConfigureAwait(false);
+        Assert.AreSame(Disposed, first, message);
+    }
+
     public Task<ProgramInvocationResult> InvokeAsync(ProgramInvocation invocation, CancellationToken cancellationToken)
     {
         Invocations.Enqueue(invocation);

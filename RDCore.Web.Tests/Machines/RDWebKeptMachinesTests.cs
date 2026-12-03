@@ -186,7 +186,7 @@ public sealed class RDWebKeptMachinesTests
         Assert.AreEqual(outcome, answer.Result?.Outcome, "the request is answered as its machine answered it");
         Assert.AreEqual(RDWebKeptMachineStatus.NoMachine, (await InvokeAsync(kept)).Status);
         Assert.AreEqual(0, kept.Count);
-        await maker[0].Disposed.WaitAsync(Token);
+        await maker[0].AssertDisposedAsync("a machine whose request ended so is disposed", Token);
     }
 
     [TestMethod]
@@ -228,7 +228,7 @@ public sealed class RDWebKeptMachinesTests
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => InvokeAsync(kept));
 
         Assert.AreEqual(RDWebKeptMachineStatus.NoMachine, (await InvokeAsync(kept)).Status);
-        await maker[0].Disposed.WaitAsync(Token);
+        await maker[0].AssertDisposedAsync("a machine whose invocation threw is disposed", Token);
     }
 
     [TestMethod]
@@ -263,7 +263,7 @@ public sealed class RDWebKeptMachinesTests
 
         time.Advance(TimeSpan.FromSeconds(1));
         Assert.AreEqual(RDWebKeptMachineStatus.NoMachine, (await InvokeAsync(kept)).Status);
-        await maker[0].Disposed.WaitAsync(Token);
+        await maker[0].AssertDisposedAsync("a machine idle past its timeout is disposed", Token);
     }
 
     [TestMethod]
@@ -360,7 +360,7 @@ public sealed class RDWebKeptMachinesTests
         Assert.AreEqual(RDWebKeptMachineStatus.NoMachine, (await InvokeAsync(kept)).Status);
         Assert.IsFalse(stuck.Machine.IsDisposed, "an abandoned machine is disposed only once it ends");
         stuck.Release.SetResult();
-        await stuck.Machine.Disposed.WaitAsync(Token);
+        await stuck.Machine.AssertDisposedAsync("an abandoned machine is disposed once it ends", Token);
     }
 
     [TestMethod]
@@ -382,7 +382,7 @@ public sealed class RDWebKeptMachinesTests
         await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => InvokeAsync(kept, "game-1"));
         held.Release.SetResult();
         await request;
-        await held.Machine.Disposed.WaitAsync(Token);
+        await held.Machine.AssertDisposedAsync("a machine serving a request is disposed once it ends", Token);
     }
 
     [TestMethod]

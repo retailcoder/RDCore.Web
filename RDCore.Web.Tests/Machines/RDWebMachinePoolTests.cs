@@ -190,7 +190,7 @@ public sealed class RDWebMachinePoolTests
         Assert.IsTrue(maker.Made.Count >= 2, "the second request ran on another machine");
         Assert.HasCount(1, maker[1].Invocations);
         Assert.AreEqual(0, maker[0].Resets, "a recycled machine is not reset");
-        await maker[0].Disposed.WaitAsync(Token);
+        await maker[0].AssertDisposedAsync("a recycled machine is disposed", Token);
     }
 
     [TestMethod]
@@ -208,7 +208,7 @@ public sealed class RDWebMachinePoolTests
         Assert.AreEqual(ExecutionOutcome.Completed, result.Outcome);
         Assert.HasCount(2, maker.Made, "the second request ran on another machine");
         Assert.HasCount(1, maker[1].Invocations);
-        await maker[0].Disposed.WaitAsync(Token);
+        await maker[0].AssertDisposedAsync("a recycled machine is disposed", Token);
     }
 
     [TestMethod]
@@ -227,7 +227,7 @@ public sealed class RDWebMachinePoolTests
         Assert.HasCount(2, maker[0].Invocations);
         Assert.HasCount(1, maker[1].Invocations);
         Assert.AreEqual(1, maker[0].Resets, "reset between its two requests, not after its last");
-        await maker[0].Disposed.WaitAsync(Token);
+        await maker[0].AssertDisposedAsync("a recycled machine is disposed", Token);
     }
 
     [TestMethod]
@@ -248,7 +248,7 @@ public sealed class RDWebMachinePoolTests
         // the second machine's reset fails too, so a third may be made already.
         Assert.IsTrue(maker.Made.Count >= 2, "the second request ran on another machine");
         Assert.HasCount(1, maker[1].Invocations);
-        await maker[0].Disposed.WaitAsync(Token);
+        await maker[0].AssertDisposedAsync("a recycled machine is disposed", Token);
     }
 
     [TestMethod]
@@ -294,7 +294,7 @@ public sealed class RDWebMachinePoolTests
             stuck.TrySetResult(true);
         }
 
-        await maker[0].Disposed.WaitAsync(Token);
+        await maker[0].AssertDisposedAsync("an abandoned machine is disposed once it ends", Token);
     }
 
     [TestMethod]
@@ -316,7 +316,7 @@ public sealed class RDWebMachinePoolTests
         time.Advance(OneMachine.RequestTimeout);
 
         Assert.AreEqual(ExecutionOutcome.Interrupted, (await request).Outcome);
-        await maker[0].Disposed.WaitAsync(Token);
+        await maker[0].AssertDisposedAsync("a recycled machine is disposed", Token);
         Assert.AreEqual(0, pool.Abandoned, "the machine stopped when it was cancelled");
     }
 
@@ -341,7 +341,7 @@ public sealed class RDWebMachinePoolTests
         Assert.HasCount(1, maker[1].Invocations);
         Assert.IsFalse(stuck.Machine.IsDisposed, "an abandoned machine is disposed only once it ends");
         stuck.Release.SetResult();
-        await stuck.Machine.Disposed.WaitAsync(Token);
+        await stuck.Machine.AssertDisposedAsync("an abandoned machine is disposed once it ends", Token);
     }
 
     [TestMethod]
@@ -382,7 +382,7 @@ public sealed class RDWebMachinePoolTests
         await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => InvokeAsync(pool));
         held.Release.SetResult();
         await request;
-        await held.Machine.Disposed.WaitAsync(Token);
+        await held.Machine.AssertDisposedAsync("a machine serving a request is disposed once it ends", Token);
     }
 
     [TestMethod]
