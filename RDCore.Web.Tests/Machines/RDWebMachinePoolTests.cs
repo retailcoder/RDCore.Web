@@ -305,6 +305,19 @@ public sealed class RDWebMachinePoolTests
         return new LostMachine { Pool = pool, MachineEnds = ends, Survivor = survivor, Failures = failures, Waiting = requests };
     }
 
+    // the replacement fails, and the request that waits first has its place, fails to make a machine too, and waits again: the pool holds the one machine
+    // that runs. The place is given up, or kept, a moment after the failure is told, so the test waits for the size.
+    private async Task WaitsAgainAsync(LostMachine lost)
+    {
+        await lost.Failures.Reader.ReadAsync(Token);
+        await lost.Failures.Reader.ReadAsync(Token);
+        while (lost.Pool.Size != 1)
+        {
+            await Task.Yield();
+            Token.ThrowIfCancellationRequested();
+        }
+    }
+
     [TestMethod]
     [Timeout(600_000, CooperativeCancellation = true)]
     public async Task RequestsThatWait_AreServedByAMachineThatStillRuns_WhenNoOtherCanBeMade()
@@ -314,8 +327,7 @@ public sealed class RDWebMachinePoolTests
 
         lost.MachineEnds.SetResult();
         // the replacement fails, and the request that waits first has the place: it fails to make a machine, and waits again.
-        await lost.Failures.Reader.ReadAsync(Token);
-        await lost.Failures.Reader.ReadAsync(Token);
+        await WaitsAgainAsync(lost);
         lost.Survivor.Release.SetResult();
 
         foreach (var request in lost.Waiting)
@@ -334,8 +346,7 @@ public sealed class RDWebMachinePoolTests
         var lost = await StartWithALostMachineAsync(waiting: 1, failedMakings: 2);
         await using var pool = lost.Pool;
         lost.MachineEnds.SetResult();
-        await lost.Failures.Reader.ReadAsync(Token);
-        await lost.Failures.Reader.ReadAsync(Token);
+        await WaitsAgainAsync(lost);
         Assert.AreEqual(1, pool.Size);
 
         // the survivor is busy, the failures are over: a request makes a machine of its own, and runs while the survivor does.
@@ -356,8 +367,7 @@ public sealed class RDWebMachinePoolTests
         var lost = await StartWithALostMachineAsync(waiting: 1, failedMakings: int.MaxValue, time);
         await using var pool = lost.Pool;
         lost.MachineEnds.SetResult();
-        await lost.Failures.Reader.ReadAsync(Token);
-        await lost.Failures.Reader.ReadAsync(Token);
+        await WaitsAgainAsync(lost);
 
         time.Advance(OneMachine.RequestTimeout);
 
@@ -372,8 +382,7 @@ public sealed class RDWebMachinePoolTests
         var lost = await StartWithALostMachineAsync(waiting: 1, failedMakings: int.MaxValue);
         var pool = lost.Pool;
         lost.MachineEnds.SetResult();
-        await lost.Failures.Reader.ReadAsync(Token);
-        await lost.Failures.Reader.ReadAsync(Token);
+        await WaitsAgainAsync(lost);
 
         await pool.DisposeAsync();
 
