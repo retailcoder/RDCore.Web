@@ -73,7 +73,7 @@ internal sealed class MachineWork(TimeSpan resetTimeout, TimeSpan stopTimeout, T
         {
             await EndAsync(machine).ConfigureAwait(false);
         }
-        else
+        else if (machine is not null)
         {
             await DisposeQuietlyAsync(machine).ConfigureAwait(false);
         }

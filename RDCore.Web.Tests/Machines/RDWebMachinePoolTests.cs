@@ -287,7 +287,7 @@ public sealed class RDWebMachinePoolTests
         {
             Making = _ =>
             {
-                if (Interlocked.Increment(ref calls) is var call and > 2 && call <= 2 + failedMakings)
+                if (Interlocked.Increment(ref calls) is var call and > 2 && call - 2 <= failedMakings)
                 {
                     failures.Writer.TryWrite(true);
                     throw new InvalidOperationException("no session");
