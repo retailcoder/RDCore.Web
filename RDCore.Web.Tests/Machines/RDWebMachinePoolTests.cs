@@ -250,6 +250,191 @@ public sealed class RDWebMachinePoolTests
         Assert.AreEqual(0, pool.Size);
     }
 
+    // a pool of two machines, both busy: the first goes when the test says (MachineEnds), the second runs on (Survivor). Each making after the two first
+    // fails, for the first FailedMakings of them, and each failure is told on Failures. The requests that wait are made after the two that hold the machines.
+    private sealed class LostMachine
+    {
+        public required RDWebMachinePool Pool { get; init; }
+
+        public required TaskCompletionSource MachineEnds { get; init; }
+
+        public required HeldMachine Survivor { get; init; }
+
+        public required Channel<bool> Failures { get; init; }
+
+        public required Task<ProgramInvocationResult>[] Waiting { get; init; }
+    }
+
+    private async Task<LostMachine> StartWithALostMachineAsync(int waiting, int failedMakings, TimeProvider? time = null)
+    {
+        var ends = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lostEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var survivor = new HeldMachine(stopsWhenCancelled: false);
+        var failures = Channel.CreateUnbounded<bool>();
+        var made = 0;
+        var calls = 0;
+        var maker = new ScriptedProgram(() => Interlocked.Increment(ref made) switch
+        {
+            1 => new ScriptedMachine(async (_, _) =>
+            {
+                lostEntered.SetResult();
+                await ends.Task;
+                return ResultOf(ExecutionOutcome.Interrupted);
+            }),
+            2 => survivor.Machine,
+            _ => Answering(ProgramInvocationResult.Completed()),
+        })
+        {
+            Making = _ =>
+            {
+                if (Interlocked.Increment(ref calls) is var call and > 2 && call <= 2 + failedMakings)
+                {
+                    failures.Writer.TryWrite(true);
+                    throw new InvalidOperationException("no session");
+                }
+
+                return Task.CompletedTask;
+            },
+        };
+        var pool = await StartAsync(maker, new RDWebMachinePoolOptions { MinMachines = 2, MaxMachines = 2 }, time);
+        _ = pool.InvokeAsync(Invocation, Token);
+        await lostEntered.Task.WaitAsync(Token);
+        _ = pool.InvokeAsync(Invocation, Token);
+        await survivor.Entered.Reader.ReadAsync(Token);
+        var requests = Enumerable.Range(0, waiting).Select(_ => pool.InvokeAsync(Invocation, Token)).ToArray();
+        return new LostMachine { Pool = pool, MachineEnds = ends, Survivor = survivor, Failures = failures, Waiting = requests };
+    }
+
+    [TestMethod]
+    [Timeout(600_000, CooperativeCancellation = true)]
+    public async Task RequestsThatWait_AreServedByAMachineThatStillRuns_WhenNoOtherCanBeMade()
+    {
+        var lost = await StartWithALostMachineAsync(waiting: 3, failedMakings: int.MaxValue);
+        await using var pool = lost.Pool;
+
+        lost.MachineEnds.SetResult();
+        // the replacement fails, and the request that waits first has the place: it fails to make a machine, and waits again.
+        await lost.Failures.Reader.ReadAsync(Token);
+        await lost.Failures.Reader.ReadAsync(Token);
+        lost.Survivor.Release.SetResult();
+
+        foreach (var request in lost.Waiting)
+        {
+            Assert.AreEqual(ExecutionOutcome.Completed, (await AnswerOfAsync(request)).Outcome);
+        }
+
+        Assert.HasCount(4, lost.Survivor.Machine.Invocations);
+        Assert.AreEqual(1, pool.Size);
+    }
+
+    [TestMethod]
+    [Timeout(600_000, CooperativeCancellation = true)]
+    public async Task APoolThatLostAMachine_MakesOneAgain_ForTheNextRequestThatFindsNoneIdle()
+    {
+        var lost = await StartWithALostMachineAsync(waiting: 1, failedMakings: 2);
+        await using var pool = lost.Pool;
+        lost.MachineEnds.SetResult();
+        await lost.Failures.Reader.ReadAsync(Token);
+        await lost.Failures.Reader.ReadAsync(Token);
+        Assert.AreEqual(1, pool.Size);
+
+        // the survivor is busy, the failures are over: a request makes a machine of its own, and runs while the survivor does.
+        var result = await AnswerOfAsync(InvokeAsync(pool));
+
+        Assert.AreEqual(ExecutionOutcome.Completed, result.Outcome);
+        Assert.AreEqual(2, pool.Size);
+        Assert.IsFalse(lost.Waiting[0].IsCompleted, "the request that waited still waits for the survivor");
+        lost.Survivor.Release.SetResult();
+        Assert.AreEqual(ExecutionOutcome.Completed, (await AnswerOfAsync(lost.Waiting[0])).Outcome);
+    }
+
+    [TestMethod]
+    [Timeout(600_000, CooperativeCancellation = true)]
+    public async Task ARequestThatWaitsAgain_IsRefused_WhenItsDeadlinePasses()
+    {
+        var time = new FakeTimeProvider();
+        var lost = await StartWithALostMachineAsync(waiting: 1, failedMakings: int.MaxValue, time);
+        await using var pool = lost.Pool;
+        lost.MachineEnds.SetResult();
+        await lost.Failures.Reader.ReadAsync(Token);
+        await lost.Failures.Reader.ReadAsync(Token);
+
+        time.Advance(OneMachine.RequestTimeout);
+
+        Assert.AreEqual(ExecutionOutcome.Refused, (await AnswerOfAsync(lost.Waiting[0])).Outcome);
+        lost.Survivor.Release.SetResult();
+    }
+
+    [TestMethod]
+    [Timeout(600_000, CooperativeCancellation = true)]
+    public async Task ARequestThatWaitsAgain_IsRefusedAsDisposed_WhenThePoolIsDisposed()
+    {
+        var lost = await StartWithALostMachineAsync(waiting: 1, failedMakings: int.MaxValue);
+        var pool = lost.Pool;
+        lost.MachineEnds.SetResult();
+        await lost.Failures.Reader.ReadAsync(Token);
+        await lost.Failures.Reader.ReadAsync(Token);
+
+        await pool.DisposeAsync();
+
+        await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => lost.Waiting[0].WaitAsync(Token));
+        lost.Survivor.Release.SetResult();
+    }
+
+    [TestMethod]
+    [Timeout(600_000, CooperativeCancellation = true)]
+    public async Task RequestsThatWait_FailInTheOrderTheyArrived_WhenNoMachineIsLeft_AndNoneCanBeMade()
+    {
+        var ends = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var made = 0;
+        using var failures = new SemaphoreSlim(0);
+        var maker = new ScriptedProgram(() => new ScriptedMachine(async (_, _) =>
+        {
+            entered.SetResult();
+            await ends.Task;
+            return ResultOf(ExecutionOutcome.Interrupted);
+        }))
+        {
+            // each making after the first fails when the test lets it, so that the order in which the requests fail is the test's to read.
+            Making = async token =>
+            {
+                if (Interlocked.Increment(ref made) > 1)
+                {
+                    await failures.WaitAsync(token);
+                    throw new InvalidOperationException("no session");
+                }
+            },
+        };
+        await using var pool = await StartAsync(maker, OneMachine);
+        var first = InvokeAsync(pool);
+        await entered.Task.WaitAsync(Token);
+        var failed = Channel.CreateUnbounded<string>();
+        var waiting = new[] { "A", "B", "C" }.Select(async name =>
+        {
+            try
+            {
+                await RequestAsync(pool, name);
+            }
+            catch (InvalidOperationException)
+            {
+                failed.Writer.TryWrite(name);
+            }
+        }).ToArray();
+
+        ends.SetResult();
+        failures.Release();
+        foreach (var name in new[] { "A", "B", "C" })
+        {
+            failures.Release();
+            Assert.AreEqual(name, await failed.Reader.ReadAsync(Token), "the request that waited longest fails first");
+        }
+
+        await Task.WhenAll(waiting).WaitAsync(Token);
+        Assert.AreEqual(ExecutionOutcome.Interrupted, (await first).Outcome);
+        Assert.AreEqual(0, pool.Size);
+    }
+
     [TestMethod]
     [Timeout(600_000, CooperativeCancellation = true)]
     public async Task PlacesLeftWhileNoRequestWaits_AreEachFilledOnce()

@@ -228,53 +228,71 @@ public sealed class RDWebMachinePool : IAsyncDisposable
             }
         }
 
-        if (waits)
+        while (true)
         {
+            if (waits)
+            {
+                try
+                {
+                    if (await waiting.ConfigureAwait(false) is { } returned)
+                    {
+                        return returned;
+                    }
+                }
+                catch (ChannelClosedException)
+                {
+                    throw new ObjectDisposedException(GetType().FullName);
+                }
+
+                // the place is this request's: the pool counted it until now, so that no request that came later has it.
+                lock (_gate)
+                {
+                    _vacant--;
+                    ObjectDisposedException.ThrowIf(_disposed, this);
+                    _size++;
+                }
+            }
+
             try
             {
-                if (await waiting.ConfigureAwait(false) is { } returned)
+                return await MakeAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                lock (_gate)
                 {
-                    return returned;
+                    // a request that cannot make a machine waits again while the pool holds another one, which serves it or leaves a place; with none, it
+                    // fails, and leaves its place to the request that waits next. A request that was cancelled waits no more.
+                    if (cancellationToken.IsCancellationRequested || _size <= 1)
+                    {
+                        LeavePlace();
+                        throw;
+                    }
+
+                    _size--;
+                    waiting = _idle.Reader.ReadAsync(cancellationToken);
+                    waits = true;
                 }
             }
-            catch (ChannelClosedException)
-            {
-                throw new ObjectDisposedException(GetType().FullName);
-            }
-
-            // the place is this request's: the pool counted it until now, so that no request that came later has it.
-            lock (_gate)
-            {
-                _vacant--;
-                ObjectDisposedException.ThrowIf(_disposed, this);
-                _size++;
-            }
         }
-
-        return await MakeAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    // makes a machine for a place the pool counts already, which the next request that waits has when the machine cannot be made. A request cancelled as it
-    // was handed the place makes none.
+    // makes a machine for a place the pool counts already; the caller gives the place up when it cannot be made. A request cancelled as it was handed the
+    // place makes none.
     private async Task<Pooled> MakeAsync(CancellationToken cancellationToken)
     {
-        try
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return new Pooled(await _create(cancellationToken).ConfigureAwait(false));
-        }
-        catch
-        {
-            lock (_gate)
-            {
-                _size--;
-                if (_idle.Writer.TryWrite(null))
-                {
-                    _vacant++;
-                }
-            }
+        cancellationToken.ThrowIfCancellationRequested();
+        return new Pooled(await _create(cancellationToken).ConfigureAwait(false));
+    }
 
-            throw;
+    // gives up a place the pool counted, for the next request that waits: it is written to the queue unless nobody can take it, and is then the pool's own,
+    // for the next request that finds no machine idle. Under the gate.
+    private void LeavePlace()
+    {
+        _size--;
+        if (_idle.Writer.TryWrite(null))
+        {
+            _vacant++;
         }
     }
 
@@ -353,6 +371,11 @@ public sealed class RDWebMachinePool : IAsyncDisposable
         catch (Exception)
         {
             // a request that waits makes one in its place, or the next that finds none idle.
+            lock (_gate)
+            {
+                LeavePlace();
+            }
+
             return;
         }
 
