@@ -492,17 +492,41 @@ public sealed class RDWebKeptMachinesTests
     [DataRow(nameof(RDWebKeptMachinesOptions.IdleTimeout))]
     [DataRow(nameof(RDWebKeptMachinesOptions.RequestTimeout))]
     [DataRow(nameof(RDWebKeptMachinesOptions.StopTimeout))]
-    public void ARegistryWithALimitThatIsNotPositive_IsRefused(string limit)
+    [DataRow("IdleTimeoutMax")]
+    [DataRow("IdleTimeoutOverLongest")]
+    [DataRow("RequestTimeoutMax")]
+    [DataRow("StopTimeoutMax")]
+    [DataRow("RequestAndStopOverLongest")]
+    public void ARegistryWithALimitThatIsOutOfRange_IsRefused(string limit)
     {
         var options = limit switch
         {
             nameof(RDWebKeptMachinesOptions.MaxMachines) => Options with { MaxMachines = 0 },
             nameof(RDWebKeptMachinesOptions.IdleTimeout) => Options with { IdleTimeout = TimeSpan.Zero },
             nameof(RDWebKeptMachinesOptions.RequestTimeout) => Options with { RequestTimeout = TimeSpan.Zero },
-            _ => Options with { StopTimeout = TimeSpan.Zero },
+            nameof(RDWebKeptMachinesOptions.StopTimeout) => Options with { StopTimeout = TimeSpan.Zero },
+            "IdleTimeoutMax" => Options with { IdleTimeout = TimeSpan.MaxValue },
+            "IdleTimeoutOverLongest" => Options with { IdleTimeout = MachineDeadline.Longest + TimeSpan.FromMilliseconds(1) },
+            "RequestTimeoutMax" => Options with { RequestTimeout = TimeSpan.MaxValue },
+            "StopTimeoutMax" => Options with { StopTimeout = TimeSpan.MaxValue },
+            _ => Options with { RequestTimeout = MachineDeadline.Longest, StopTimeout = TimeSpan.FromMilliseconds(1) },
         };
 
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new RDWebKeptMachines(Completing(), options));
+    }
+
+    [TestMethod]
+    [Timeout(600_000, CooperativeCancellation = true)]
+    public async Task TheLongestTimeoutsThatCount_AreAccepted_AndARequestCompletesAndLeavesItsMachineIdle()
+    {
+        var options = Options with { IdleTimeout = MachineDeadline.Longest, RequestTimeout = MachineDeadline.Longest - Options.StopTimeout };
+        await using var kept = new RDWebKeptMachines(Completing(), options, new FakeTimeProvider());
+
+        var made = await MakeAsync(kept);
+        var later = await InvokeAsync(kept);
+
+        Assert.AreEqual(ExecutionOutcome.Completed, made.Result?.Outcome);
+        Assert.AreEqual(ExecutionOutcome.Completed, later.Result?.Outcome);
     }
 
     private static ProgramInvocationResult ResultOf(ExecutionOutcome outcome) => outcome switch

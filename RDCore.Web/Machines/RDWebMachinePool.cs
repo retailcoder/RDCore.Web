@@ -81,7 +81,7 @@ public sealed class RDWebMachinePool : IAsyncDisposable
     /// <returns>The pool, started.</returns>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <see cref="RDWebMachinePoolOptions.MaxMachines"/> is less than 1, <see cref="RDWebMachinePoolOptions.MinMachines"/> is negative or more than the
-    /// maximum, <see cref="RDWebMachinePoolOptions.RecycleAfter"/> is less than 1, or a timeout is not positive.
+    /// maximum, <see cref="RDWebMachinePoolOptions.RecycleAfter"/> is less than 1, a timeout is not positive, or a timeout with the stop timeout is more than 49 days.
     /// </exception>
     public static async Task<RDWebMachinePool> StartAsync(IComposedProgram program, RDWebMachinePoolOptions options,
         CancellationToken cancellationToken, TimeProvider? timeProvider = null)
@@ -93,8 +93,8 @@ public sealed class RDWebMachinePool : IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(options), options, RDWebResources.Pool_InvalidSize);
         }
 
-        if (options.RecycleAfter < 1 || options.RequestTimeout <= TimeSpan.Zero || options.StopTimeout <= TimeSpan.Zero
-            || options.ResetTimeout <= TimeSpan.Zero)
+        if (options.RecycleAfter < 1 || !MachineDeadline.CanCount(options.RequestTimeout, options.StopTimeout)
+            || !MachineDeadline.CanCount(options.ResetTimeout, options.StopTimeout))
         {
             throw new ArgumentOutOfRangeException(nameof(options), options, RDWebResources.Pool_InvalidLimit);
         }

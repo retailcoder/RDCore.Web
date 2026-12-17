@@ -698,18 +698,42 @@ public sealed class RDWebMachinePoolTests
     [DataRow(nameof(RDWebMachinePoolOptions.RequestTimeout))]
     [DataRow(nameof(RDWebMachinePoolOptions.StopTimeout))]
     [DataRow(nameof(RDWebMachinePoolOptions.ResetTimeout))]
-    public async Task APoolWithALimitThatIsNotPositive_IsRefused(string limit)
+    [DataRow("RequestTimeoutMax")]
+    [DataRow("StopTimeoutMax")]
+    [DataRow("ResetTimeoutMax")]
+    [DataRow("RequestAndStopOverLongest")]
+    [DataRow("ResetAndStopOverLongest")]
+    public async Task APoolWithALimitThatIsOutOfRange_IsRefused(string limit)
     {
+        var one = TimeSpan.FromMilliseconds(1);
         var options = limit switch
         {
             nameof(RDWebMachinePoolOptions.RecycleAfter) => OneMachine with { RecycleAfter = 0 },
             nameof(RDWebMachinePoolOptions.RequestTimeout) => OneMachine with { RequestTimeout = TimeSpan.Zero },
             nameof(RDWebMachinePoolOptions.StopTimeout) => OneMachine with { StopTimeout = TimeSpan.Zero },
-            _ => OneMachine with { ResetTimeout = TimeSpan.Zero },
+            nameof(RDWebMachinePoolOptions.ResetTimeout) => OneMachine with { ResetTimeout = TimeSpan.Zero },
+            "RequestTimeoutMax" => OneMachine with { RequestTimeout = TimeSpan.MaxValue },
+            "StopTimeoutMax" => OneMachine with { StopTimeout = TimeSpan.MaxValue },
+            "ResetTimeoutMax" => OneMachine with { ResetTimeout = TimeSpan.MaxValue },
+            "RequestAndStopOverLongest" => OneMachine with { RequestTimeout = MachineDeadline.Longest, StopTimeout = one },
+            _ => OneMachine with { ResetTimeout = MachineDeadline.Longest, StopTimeout = one },
         };
 
         await Assert.ThrowsExactlyAsync<ArgumentOutOfRangeException>(() =>
             StartAsync(new ScriptedProgram(() => Answering(ProgramInvocationResult.Completed())), options));
+    }
+
+    [TestMethod]
+    [Timeout(600_000, CooperativeCancellation = true)]
+    public async Task ATimeoutThatWithTheStopTimeoutIsTheLongestThatCounts_IsAccepted_AndARequestCompletes()
+    {
+        var time = new FakeTimeProvider();
+        var options = OneMachine with { RequestTimeout = MachineDeadline.Longest - OneMachine.StopTimeout, ResetTimeout = MachineDeadline.Longest - OneMachine.StopTimeout };
+        await using var pool = await StartAsync(new ScriptedProgram(() => Answering(ProgramInvocationResult.Completed())), options, time);
+
+        var result = await InvokeAsync(pool);
+
+        Assert.AreEqual(ExecutionOutcome.Completed, result.Outcome);
     }
 
     private static Task<ProgramInvocationResult> RequestAsync(RDWebMachinePool pool, string name, CancellationToken cancellationToken = default)

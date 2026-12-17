@@ -38,14 +38,14 @@ public sealed class RDWebKeptMachines : IAsyncDisposable
     /// <param name="options">The registry's limits.</param>
     /// <param name="timeProvider">The clock of the deadlines; <see cref="TimeProvider.System"/> by default.</param>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <see cref="RDWebKeptMachinesOptions.MaxMachines"/> is less than 1, or a timeout is not positive.
+    /// <see cref="RDWebKeptMachinesOptions.MaxMachines"/> is less than 1, a timeout is not positive, or a timeout (the request's with the stop timeout) is more than 49 days.
     /// </exception>
     public RDWebKeptMachines(IComposedProgram program, RDWebKeptMachinesOptions options, TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(program);
         ArgumentNullException.ThrowIfNull(options);
-        if (options.MaxMachines < 1 || options.IdleTimeout <= TimeSpan.Zero || options.RequestTimeout <= TimeSpan.Zero
-            || options.StopTimeout <= TimeSpan.Zero)
+        if (options.MaxMachines < 1 || options.IdleTimeout <= TimeSpan.Zero || options.IdleTimeout > MachineDeadline.Longest
+            || !MachineDeadline.CanCount(options.RequestTimeout, options.StopTimeout))
         {
             throw new ArgumentOutOfRangeException(nameof(options), options, RDWebResources.KeptMachines_InvalidLimit);
         }
