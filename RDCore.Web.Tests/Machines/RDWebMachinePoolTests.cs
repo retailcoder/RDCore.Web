@@ -176,9 +176,11 @@ public sealed class RDWebMachinePoolTests
     public async Task RequestsThatWait_AreServedInTheOrderTheyArrived_WhenAMachineGoesAndCannotBeReplaced()
     {
         var served = new ConcurrentQueue<string>();
-        var (pool, machineGoes) = await StartWithAMachineThatGoesAsync(served);
+        var (pool, machineEnds, machineGoes, replacing) = await StartWithAMachineThatGoesAsync(served);
         var first = RequestAsync(pool, "first");
         var waiting = new List<Task> { RequestAsync(pool, "A"), RequestAsync(pool, "B") };
+        machineEnds.SetResult();
+        await replacing.WaitAsync(Token);
         using (new HeldThreadPool())
         {
             // A has the place that the machine left, and no thread to take it on yet, as C arrives.
@@ -201,11 +203,13 @@ public sealed class RDWebMachinePoolTests
     public async Task ARequestCancelledAsItIsHandedAPlace_MakesNoMachine_AndTheNextThatWaitsMakesOne(bool cancelledFirst)
     {
         var served = new ConcurrentQueue<string>();
-        var (pool, machineGoes) = await StartWithAMachineThatGoesAsync(served);
+        var (pool, machineEnds, machineGoes, replacing) = await StartWithAMachineThatGoesAsync(served);
         using var cancelled = new CancellationTokenSource();
         var first = RequestAsync(pool, "first");
         var handed = RequestAsync(pool, "A", cancelled.Token);
         var next = RequestAsync(pool, "B");
+        machineEnds.SetResult();
+        await replacing.WaitAsync(Token);
         using (new HeldThreadPool())
         {
             Action[] steps = [machineGoes.SetResult, cancelled.Cancel];
@@ -228,9 +232,11 @@ public sealed class RDWebMachinePoolTests
     public async Task ARequestHandedAPlaceOfADisposedPool_MakesNoMachine()
     {
         var served = new ConcurrentQueue<string>();
-        var (pool, machineGoes) = await StartWithAMachineThatGoesAsync(served);
+        var (pool, machineEnds, machineGoes, replacing) = await StartWithAMachineThatGoesAsync(served);
         var first = RequestAsync(pool, "first");
         var handed = RequestAsync(pool, "A");
+        machineEnds.SetResult();
+        await replacing.WaitAsync(Token);
         Task disposing;
         using (new HeldThreadPool())
         {
@@ -601,17 +607,28 @@ public sealed class RDWebMachinePoolTests
     {
         var time = new FakeTimeProvider();
         var making = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var replacing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stuck = new HeldMachine(stopsWhenCancelled: !abandoned);
         var makes = 0;
         var maker = new ScriptedProgram(() => Interlocked.Increment(ref makes) == 1 ? stuck.Machine : Answering(ProgramInvocationResult.Completed()))
         {
-            Making = _ => Volatile.Read(ref makes) == 0 ? Task.CompletedTask : making.Task,
+            Making = _ =>
+            {
+                if (Volatile.Read(ref makes) == 0)
+                {
+                    return Task.CompletedTask;
+                }
+
+                replacing.TrySetResult();
+                return making.Task;
+            },
         };
         var pool = await StartAsync(maker, OneMachine, time);
         var request = InvokeAsync(pool);
         await stuck.Entered.Reader.ReadAsync(Token);
         time.Advance(OneMachine.RequestTimeout + (abandoned ? OneMachine.StopTimeout : TimeSpan.Zero));
         await request;
+        await replacing.Task.WaitAsync(Token);
 
         var disposing = pool.DisposeAsync().AsTask();
         Assert.IsFalse(disposing.IsCompleted, "the machine that takes the place of the first one is being made");
@@ -660,7 +677,7 @@ public sealed class RDWebMachinePoolTests
     public async Task DisposingThePoolFromTheMakingOfAMachine_WaitsForIt()
     {
         RDWebMachinePool? pool = null;
-        Task? disposing = null;
+        var started = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
         var waits = false;
         var makes = 0;
         var maker = new ScriptedProgram(() =>
@@ -668,8 +685,9 @@ public sealed class RDWebMachinePoolTests
             if (Interlocked.Increment(ref makes) == 2)
             {
                 // the pool is disposed while it makes the machine that takes the first one's place.
-                disposing = pool!.DisposeAsync().AsTask();
+                var disposing = pool!.DisposeAsync().AsTask();
                 waits = !disposing.IsCompleted;
+                started.SetResult(disposing);
             }
 
             return Answering(ProgramInvocationResult.Completed());
@@ -677,7 +695,8 @@ public sealed class RDWebMachinePoolTests
         pool = await StartAsync(maker, OneMachine with { RecycleAfter = 1 });
 
         await InvokeAsync(pool);
-        await disposing!.WaitAsync(Token);
+        var disposing = await started.Task.WaitAsync(Token);
+        await disposing.WaitAsync(Token);
 
         Assert.IsTrue(waits, "the machine being made is the pool's own work");
         Assert.IsTrue(maker[0].IsDisposed);
@@ -734,6 +753,56 @@ public sealed class RDWebMachinePoolTests
         var result = await InvokeAsync(pool);
 
         Assert.AreEqual(ExecutionOutcome.Completed, result.Outcome);
+    }
+
+    // the replacement is made on a thread of the pool's own: its making blocks the thread it runs on, which must not be the thread of the request whose
+    // machine went, or of the clock that moved its deadline.
+    [TestMethod]
+    [Timeout(600_000, CooperativeCancellation = true)]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ARequestWhoseMachineGoes_IsAnsweredBeforeItsReplacementIsMade(bool abandoned)
+    {
+        var time = new FakeTimeProvider();
+        var replacing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        var held = new HeldMachine(stopsWhenCancelled: false);
+        var calls = 0;
+        var maker = new ScriptedProgram(() => abandoned ? held.Machine : Answering(ProgramInvocationResult.Completed()))
+        {
+            Making = _ =>
+            {
+                if (Interlocked.Increment(ref calls) == 2)
+                {
+                    replacing.SetResult();
+                    release.Wait(Token);
+                }
+
+                return Task.CompletedTask;
+            },
+        };
+        await using var pool = await StartAsync(maker, OneMachine with { RecycleAfter = 1 }, time);
+
+        var request = Task.Run(() => pool.InvokeAsync(Invocation, Token), Token);
+        Task advancing = Task.CompletedTask;
+        if (abandoned)
+        {
+            await held.Entered.Reader.ReadAsync(Token);
+            advancing = Task.Run(() => time.Advance(OneMachine.RequestTimeout + OneMachine.StopTimeout), Token);
+        }
+
+        try
+        {
+            await replacing.Task.WaitAsync(Token);
+            var result = await AnswerOfAsync(request);
+            Assert.AreEqual(abandoned ? ExecutionOutcome.Interrupted : ExecutionOutcome.Completed, result.Outcome);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await advancing.WaitAsync(Token);
     }
 
     [TestMethod]
@@ -832,17 +901,21 @@ public sealed class RDWebMachinePoolTests
     private static Task<ProgramInvocationResult> RequestAsync(RDWebMachinePool pool, string name, CancellationToken cancellationToken = default)
         => pool.InvokeAsync(Invocation with { Procedure = name }, cancellationToken);
 
-    // a pool of one machine that goes when the test says so, on the test's own thread, and whose replacement cannot be made; any machine after that says
-    // which requests it served, in their order.
-    private async Task<(RDWebMachinePool Pool, TaskCompletionSource MachineGoes)> StartWithAMachineThatGoesAsync(ConcurrentQueue<string> served)
+    // a pool of one machine that goes when the test says (MachineEnds), and whose replacement cannot be made: it is entered (Replacing), and fails on the
+    // test's own thread when the test says (MachineGoes); any machine after that says which requests it served, in their order.
+    private async Task<(RDWebMachinePool Pool, TaskCompletionSource MachineEnds, TaskCompletionSource MachineGoes, Task Replacing)>
+        StartWithAMachineThatGoesAsync(ConcurrentQueue<string> served)
     {
+        var ends = new TaskCompletionSource();
         var goes = new TaskCompletionSource();
+        var replacing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var makes = 0;
+        var calls = 0;
         var pool = await StartAsync(new ScriptedProgram(() => Interlocked.Increment(ref makes) switch
         {
             1 => new ScriptedMachine(async (_, _) =>
             {
-                await goes.Task;
+                await ends.Task;
                 return ResultOf(ExecutionOutcome.Interrupted);
             }),
             2 => throw new InvalidOperationException("no session"),
@@ -851,8 +924,18 @@ public sealed class RDWebMachinePoolTests
                 served.Enqueue(invocation.Procedure);
                 return ProgramInvocationResult.Completed();
             }),
-        }), OneMachine);
-        return (pool, goes);
+        })
+        {
+            Making = async _ =>
+            {
+                if (Interlocked.Increment(ref calls) == 2)
+                {
+                    replacing.SetResult();
+                    await goes.Task;
+                }
+            },
+        }, OneMachine);
+        return (pool, ends, goes, replacing.Task);
     }
 
     private static ProgramInvocationResult ResultOf(ExecutionOutcome outcome) => outcome switch

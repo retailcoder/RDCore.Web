@@ -317,7 +317,7 @@ public sealed class RDWebMachinePool : IAsyncDisposable
 
     private async Task RecycleAsync(Pooled pooled)
     {
-        _work.Start(ReplaceAsync);
+        StartReplacing();
         await _work.EndAsync(pooled.Machine).ConfigureAwait(false);
     }
 
@@ -326,8 +326,12 @@ public sealed class RDWebMachinePool : IAsyncDisposable
     {
         Interlocked.Increment(ref _abandoned);
         _ = _work.EndOnceEndedAsync(pooled.Machine, pending, reset);
-        _work.Start(ReplaceAsync);
+        StartReplacing();
     }
+
+    // the work starts on a thread of the pool's own: a machine takes 1 to 2 seconds to make, and the request whose machine went, which got here on its thread,
+    // is answered before.
+    private void StartReplacing() => _work.Start(() => Task.Run(ReplaceAsync));
 
     // the machine that takes the place of one that went: the pool's size is unchanged, unless it cannot be made.
     private async Task ReplaceAsync()
