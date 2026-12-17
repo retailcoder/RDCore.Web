@@ -382,8 +382,8 @@ public sealed class RDWebMachinePoolTests
         // the second request's machine is recycled too, so a third may be made already.
         Assert.IsTrue(maker.Made.Count >= 2, "the second request ran on another machine");
         Assert.HasCount(1, maker[1].Invocations);
-        Assert.AreEqual(0, maker[0].Resets, "a recycled machine is not reset");
         await maker[0].AssertDisposedAsync("a recycled machine is disposed", Token);
+        Assert.AreEqual(1, maker[0].Resets, "a machine is ended by a reset, and then disposed");
     }
 
     [TestMethod]
@@ -419,8 +419,8 @@ public sealed class RDWebMachinePoolTests
         Assert.HasCount(2, maker.Made, "the third request ran on another machine");
         Assert.HasCount(2, maker[0].Invocations);
         Assert.HasCount(1, maker[1].Invocations);
-        Assert.AreEqual(1, maker[0].Resets, "reset between its two requests, not after its last");
         await maker[0].AssertDisposedAsync("a recycled machine is disposed", Token);
+        Assert.AreEqual(2, maker[0].Resets, "reset between its two requests, and once more as it ends");
     }
 
     [TestMethod]
@@ -734,6 +734,99 @@ public sealed class RDWebMachinePoolTests
         var result = await InvokeAsync(pool);
 
         Assert.AreEqual(ExecutionOutcome.Completed, result.Outcome);
+    }
+
+    [TestMethod]
+    [Timeout(600_000, CooperativeCancellation = true)]
+    public async Task AMachineThePoolRecycles_IsEndedByAResetWithADeadline_AndDisposedOnceItIsCut()
+    {
+        var time = new FakeTimeProvider();
+        var terminate = new ResetThatWaits(stopsWhenCancelled: true);
+        var maker = new ScriptedProgram(() => new ScriptedMachine(_ => ProgramInvocationResult.Completed()) { Reset = terminate.ResetAsync });
+        await using var pool = await StartAsync(maker, OneMachine with { RecycleAfter = 1 }, time);
+
+        await InvokeAsync(pool);
+        var token = await terminate.EnteredAsync(Token);
+
+        Assert.IsFalse(token.IsCancellationRequested);
+        Assert.IsFalse(maker[0].IsDisposed, "its Class_Terminate has not ended");
+        time.Advance(OneMachine.ResetTimeout);
+        await maker[0].AssertDisposedAsync("a reset cut short ends the machine", Token);
+        Assert.IsTrue(token.IsCancellationRequested);
+    }
+
+    [TestMethod]
+    [Timeout(600_000, CooperativeCancellation = true)]
+    public async Task DisposingThePool_EndsAnIdleMachineByAResetWithADeadline()
+    {
+        var time = new FakeTimeProvider();
+        var terminate = new ResetThatWaits(stopsWhenCancelled: true);
+        var maker = new ScriptedProgram(() => new ScriptedMachine(_ => ProgramInvocationResult.Completed()) { Reset = terminate.ResetAsync });
+        var pool = await StartAsync(maker, OneMachine, time);
+
+        var disposing = pool.DisposeAsync().AsTask();
+        var token = await terminate.EnteredAsync(Token);
+
+        Assert.IsFalse(disposing.IsCompleted, "the machine is ending");
+        time.Advance(OneMachine.ResetTimeout);
+        await disposing.WaitAsync(Token);
+        Assert.IsTrue(token.IsCancellationRequested);
+        Assert.AreEqual(1, maker[0].Disposals);
+    }
+
+    [TestMethod]
+    [Timeout(600_000, CooperativeCancellation = true)]
+    public async Task DisposingThePool_EndsItsIdleMachinesTogether_InOneDeadline()
+    {
+        var time = new FakeTimeProvider();
+        var terminate = new ResetThatWaits(stopsWhenCancelled: false);
+        var maker = new ScriptedProgram(() => new ScriptedMachine(_ => ProgramInvocationResult.Completed()) { Reset = terminate.ResetAsync });
+        var pool = await StartAsync(maker, new RDWebMachinePoolOptions { MinMachines = 3, MaxMachines = 3 }, time);
+
+        var disposing = pool.DisposeAsync().AsTask();
+        await terminate.EnteredAsync(Token);
+        time.Advance(OneMachine.ResetTimeout + OneMachine.StopTimeout);
+
+        await disposing.WaitAsync(Token);
+        Assert.IsTrue(maker.Made.All(machine => machine.Resets == 1), "every machine was reset at once, none after another's deadline");
+    }
+
+    [TestMethod]
+    [Timeout(600_000, CooperativeCancellation = true)]
+    public async Task AMachineWhoseEndingIgnoresItsToken_IsAbandonedAtTheDeadlines_AndDisposedOnceItEnds()
+    {
+        var time = new FakeTimeProvider();
+        var terminate = new ResetThatWaits(stopsWhenCancelled: false);
+        var maker = new ScriptedProgram(() => new ScriptedMachine(_ => ProgramInvocationResult.Completed()) { Reset = terminate.ResetAsync });
+        var pool = await StartAsync(maker, OneMachine, time);
+
+        var disposing = pool.DisposeAsync().AsTask();
+        await terminate.EnteredAsync(Token);
+        time.Advance(OneMachine.ResetTimeout + OneMachine.StopTimeout);
+
+        await disposing.WaitAsync(Token);
+        Assert.IsFalse(maker[0].IsDisposed, "a machine that has not stopped is disposed only once it ends");
+        terminate.Release.SetResult(true);
+        await maker[0].AssertDisposedAsync("an abandoned machine is disposed once its reset ends", Token);
+        Assert.AreEqual(1, maker[0].Disposals);
+        Assert.AreEqual(1, maker[0].Resets, "an abandoned reset is not made twice");
+    }
+
+    [TestMethod]
+    [Timeout(600_000, CooperativeCancellation = true)]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DisposingThePool_DisposesAMachineWhoseResetFailsOrAnswersFalse(bool throws)
+    {
+        var maker = new ScriptedProgram(() => new ScriptedMachine(_ => ProgramInvocationResult.Completed())
+        {
+            Reset = _ => throws ? throw new InvalidOperationException("the reset failed") : Task.FromResult(false),
+        });
+        var pool = await StartAsync(maker, OneMachine);
+
+        await pool.DisposeAsync();
+
+        Assert.AreEqual(1, maker[0].Disposals);
     }
 
     private static Task<ProgramInvocationResult> RequestAsync(RDWebMachinePool pool, string name, CancellationToken cancellationToken = default)

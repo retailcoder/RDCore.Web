@@ -30,7 +30,7 @@ public sealed class RDWebMachinePool : IAsyncDisposable
     // the idle machines, and a null for each vacant place, one that a machine left with no other in it: the request that reads it has the place.
     private readonly Channel<Pooled?> _idle = Channel.CreateUnbounded<Pooled?>();
 
-    private readonly MachineWork _work = new();
+    private readonly MachineWork _work;
     private readonly Lock _gate = new();
     private int _size;
     private int _vacant;
@@ -42,6 +42,7 @@ public sealed class RDWebMachinePool : IAsyncDisposable
         _create = create;
         _options = options;
         _time = time;
+        _work = new MachineWork(options.ResetTimeout, options.StopTimeout, time);
     }
 
     // a machine of the pool, and how many requests it served: only the request or the return that holds the machine reads or writes it.
@@ -144,7 +145,7 @@ public sealed class RDWebMachinePool : IAsyncDisposable
         var invoking = MachineWork.InvokeOnAsync(pooled.Machine, invocation, deadline.Token);
         if (!await deadline.EndsInTimeAsync(invoking).ConfigureAwait(false))
         {
-            Abandon(pooled, invoking);
+            Abandon(pooled, invoking, reset: true);
             cancellationToken.ThrowIfCancellationRequested();
             return ProgramInvocationResult.Ended(ExecutionOutcome.Interrupted, RDWebResources.Pool_MachineDidNotStop);
         }
@@ -186,10 +187,15 @@ public sealed class RDWebMachinePool : IAsyncDisposable
         }
 
         await _work.WhenAllAsync().ConfigureAwait(false);
+
+        // together, so that stopping the host takes one deadline, not one for each machine.
+        var ending = new List<Task>();
         while (_idle.Reader.TryRead(out var pooled))
         {
-            await MachineWork.DisposeQuietlyAsync(pooled?.Machine).ConfigureAwait(false);
+            ending.Add(_work.EndAsync(pooled?.Machine));
         }
+
+        await Task.WhenAll(ending).ConfigureAwait(false);
     }
 
     private async Task<Pooled> BorrowAsync(CancellationToken cancellationToken)
@@ -272,10 +278,6 @@ public sealed class RDWebMachinePool : IAsyncDisposable
         }
     }
 
-    // a machine that throws as it is called is a machine whose reset threw.
-    private static async Task<bool> ResetOnAsync(IProgramMachine machine, CancellationToken token)
-        => await machine.ResetAsync(token).ConfigureAwait(false);
-
     private async Task ReturnAsync(Pooled pooled, bool reusable)
     {
         if (!reusable || ++pooled.Served >= _options.RecycleAfter)
@@ -286,10 +288,10 @@ public sealed class RDWebMachinePool : IAsyncDisposable
 
         // the reset timeout cancels the reset; one that has not ended the stop timeout after that is abandoned with its machine.
         await using var deadline = new MachineDeadline(_options.ResetTimeout, _options.StopTimeout, _time, CancellationToken.None);
-        var resetting = ResetOnAsync(pooled.Machine, deadline.Token);
+        var resetting = MachineWork.ResetOnAsync(pooled.Machine, deadline.Token);
         if (!await deadline.EndsInTimeAsync(resetting).ConfigureAwait(false))
         {
-            Abandon(pooled, resetting);
+            Abandon(pooled, resetting, reset: false);
             return;
         }
 
@@ -309,21 +311,21 @@ public sealed class RDWebMachinePool : IAsyncDisposable
         }
         else if (!TryIdle(pooled))
         {
-            await MachineWork.DisposeQuietlyAsync(pooled.Machine).ConfigureAwait(false);
+            await _work.EndAsync(pooled.Machine).ConfigureAwait(false);
         }
     }
 
     private async Task RecycleAsync(Pooled pooled)
     {
         _work.Start(ReplaceAsync);
-        await MachineWork.DisposeQuietlyAsync(pooled.Machine).ConfigureAwait(false);
+        await _work.EndAsync(pooled.Machine).ConfigureAwait(false);
     }
 
-    // the abandoned machine is not waited for: it may never end. It is disposed if it does.
-    private void Abandon(Pooled pooled, Task pending)
+    // the abandoned machine is not waited for: it may never end. It is ended if it does: by a reset after an invocation, and only disposed after a reset.
+    private void Abandon(Pooled pooled, Task pending, bool reset)
     {
         Interlocked.Increment(ref _abandoned);
-        _ = MachineWork.DisposeOnceEndedAsync(pooled.Machine, pending);
+        _ = _work.EndOnceEndedAsync(pooled.Machine, pending, reset);
         _work.Start(ReplaceAsync);
     }
 
@@ -352,7 +354,7 @@ public sealed class RDWebMachinePool : IAsyncDisposable
 
         if (!TryIdle(made))
         {
-            await MachineWork.DisposeQuietlyAsync(made.Machine).ConfigureAwait(false);
+            await _work.EndAsync(made.Machine).ConfigureAwait(false);
         }
     }
 
