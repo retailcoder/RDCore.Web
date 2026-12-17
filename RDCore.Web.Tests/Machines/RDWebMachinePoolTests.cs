@@ -1005,7 +1005,13 @@ public sealed class RDWebMachinePoolTests
     {
         var time = new FakeTimeProvider();
         var terminate = new ResetThatWaits(stopsWhenCancelled: true);
-        var maker = new ScriptedProgram(() => new ScriptedMachine(_ => ProgramInvocationResult.Completed()) { Reset = terminate.ResetAsync });
+
+        // only the first machine's reset waits: the one that replaces it is reset as the pool is disposed, on a clock that no longer moves.
+        var made = 0;
+        var maker = new ScriptedProgram(() => new ScriptedMachine(_ => ProgramInvocationResult.Completed())
+        {
+            Reset = Interlocked.Increment(ref made) == 1 ? terminate.ResetAsync : _ => Task.FromResult(true),
+        });
         await using var pool = await StartAsync(maker, OneMachine with { RecycleAfter = 1 }, time);
 
         await InvokeAsync(pool);
