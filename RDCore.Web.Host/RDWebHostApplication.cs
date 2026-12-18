@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Configuration.Json;
+using Microsoft.Extensions.FileProviders;
 using RDCore.Runtime.Hosting;
 using RDCore.SDK.Extensibility.Libraries;
 using RDCore.SDK.Runtime.Hosting;
@@ -80,6 +82,7 @@ public sealed class RDWebHostApplication : IAsyncDisposable
 
     /// <summary>
     /// Builds the application. It serves the files of its web root (<c>wwwroot</c>, or <c>--webroot &lt;folder&gt;</c>), <c>index.html</c> at the root.
+    /// Its configuration is ASP.NET Core's for its content root, over the <c>appsettings.json</c> beside the host.
     /// When its configuration names a composition (<see cref="CompositionKey"/>), it loads the program, is the external host of its machines
     /// (<see cref="ProgramExternalHost"/>), starts the machine pool and the kept machines with the options of their sections, and maps the endpoints of
     /// the program's controller modules.
@@ -95,11 +98,15 @@ public sealed class RDWebHostApplication : IAsyncDisposable
     public static Task<RDWebHostApplication> CreateAsync(WebApplicationOptions options, CancellationToken cancellationToken)
         => CreateAsync(options, ComposedProgramFile.LoadAsync, cancellationToken);
 
-    // the loader is the tests' when they give one: a program of their own, which no composition file holds.
+    // the loader is the tests' when they give one: a program of their own, which no composition file holds. So are the files of the host's own settings:
+    // by default the folder of the host's assembly.
     internal static async Task<RDWebHostApplication> CreateAsync(WebApplicationOptions options,
-        Func<string, ComposedProgramOptions, CancellationToken, Task<IComposedProgram>> load, CancellationToken cancellationToken)
+        Func<string, ComposedProgramOptions, CancellationToken, Task<IComposedProgram>> load, CancellationToken cancellationToken,
+        IFileProvider? hostFiles = null)
     {
-        var app = WebApplication.CreateBuilder(options).Build();
+        var builder = WebApplication.CreateBuilder(options);
+        builder.Configuration.Sources.Insert(0, HostSettings(hostFiles ?? new PhysicalFileProvider(AppContext.BaseDirectory)));
+        var app = builder.Build();
         app.UseDefaultFiles();
         app.UseStaticFiles();
         if (app.Configuration[CompositionKey] is not { Length: > 0 } composition)
@@ -164,6 +171,16 @@ public sealed class RDWebHostApplication : IAsyncDisposable
             throw;
         }
     }
+
+    // the appsettings.json beside the host, wherever it is started from. It is the first source, and each later one wins over it: the appsettings.json of the
+    // content root, the folder of the application it serves, is one of them.
+    private static JsonConfigurationSource HostSettings(IFileProvider files) => new()
+    {
+        FileProvider = files,
+        Path = "appsettings.json",
+        Optional = true,
+        ReloadOnChange = true,
+    };
 
     // the host's configuration as Program.Run's builder is given it: each key that has a value, with its value, as a string.
     private static JsonObject ConfigurationOf(IConfiguration configuration)
