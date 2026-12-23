@@ -1,4 +1,5 @@
 using RDCore.SDK.Model.AST;
+using RDCore.SDK.Model.AST.Abstract;
 using RDCore.SDK.Model.AST.Declarations;
 using RDCore.Web.Endpoints;
 using System.Collections.Immutable;
@@ -40,8 +41,7 @@ public static class RDWebServiceReader
     /// </exception>
     public static RDWebService? Read(ModuleParseResult parse, string moduleName, ModuleType moduleType)
     {
-        if (parse.SyntaxTree is not { } module
-            || parse.GetModuleAnnotations(RDWebAnnotations.Catalogue).FirstOrDefault(annotation => annotation.IsNamed(RDWebAnnotations.Service)) is not { } service)
+        if (parse.SyntaxTree is not { } module || AnnotationOf(parse) is not { } service)
         {
             return null;
         }
@@ -79,24 +79,28 @@ public static class RDWebServiceReader
     /// </summary>
     /// <param name="services">The service each class of the program declares (<see cref="Read"/>).</param>
     /// <returns>The services, in the order they are given.</returns>
-    /// <exception cref="RDWebServiceException">Two classes declare one service name; the message names both, and the name.</exception>
+    /// <exception cref="RDWebServiceException">Two classes declare one service name; the message names two of them, and the name.</exception>
     public static ImmutableArray<RDWebService> Distinct(IEnumerable<RDWebService> services)
     {
-        var byName = new Dictionary<string, RDWebService>(StringComparer.OrdinalIgnoreCase);
-        var read = ImmutableArray.CreateBuilder<RDWebService>();
-        foreach (var service in services)
+        var read = services.ToImmutableArray();
+        if (SharedNames(read, service => service).FirstOrDefault() is { } shared)
         {
-            if (byName.TryGetValue(service.Name, out var first))
-            {
-                throw Refused(RDWebResources.Service_DuplicateName, first.ClassName, service.ClassName, service.Name);
-            }
-
-            byName.Add(service.Name, service);
-            read.Add(service);
+            throw Refused(RDWebResources.Service_DuplicateName, shared[0].ClassName, shared[1].ClassName, shared[1].Name);
         }
 
-        return read.ToImmutable();
+        return read;
     }
+
+    // the '@Service of a module: its first; none when it has none.
+    internal static AnnotationTriviaNode? AnnotationOf(ModuleParseResult parse)
+        => parse.GetModuleAnnotations(RDWebAnnotations.Catalogue).FirstOrDefault(annotation => annotation.IsNamed(RDWebAnnotations.Service));
+
+    // the service names that more than one declaration has, each with its declarations in the order given; the one rule of RDW00005, for the host and the
+    // editor.
+    internal static IEnumerable<T[]> SharedNames<T>(IEnumerable<T> declared, Func<T, RDWebService> serviceOf)
+        => declared.GroupBy(declaration => serviceOf(declaration).Name, StringComparer.OrdinalIgnoreCase)
+            .Select(name => name.ToArray())
+            .Where(shared => shared.Length > 1);
 
     // a name as an Implements statement writes it may be qualified with its project's name (RDWeb.IController): its last part is the type's own name.
     private static bool IsNamed(string written, string name)

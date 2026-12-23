@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RDCore.SDK.Client;
@@ -14,7 +15,7 @@ namespace RDCore.Web.Host;
 // RDCore.Web.Host as the platform starts it (SdkCommandLine.IsServerLaunch): the RDWeb extension, over the pipe the platform names.
 internal sealed class RDWebExtensionHost() : RDCorePlatformServerHost<RDWebExtensionApp>();
 
-// the RDWeb extension: a diagnostics provider of the RDW codes, which runs RDWeb's analyzers on each document the language server pushes down.
+// the RDWeb extension: a diagnostics provider of the RDW codes, which runs RDWeb's analyzers on what the language server pushes down: each document, and the modules of each project.
 internal sealed class RDWebExtensionApp(
     IOptions<SdkAppOptions> options,
     IServerStateProvider serverStateProvider,
@@ -29,5 +30,24 @@ internal sealed class RDWebExtensionApp(
         new NonObjectFactoryParameterAnalyzer(), new StatusCodeOutOfRangeAnalyzer(), new MalformedKeptMachineKeyAnalyzer(),
     ];
 
+    // every analyzer of RDCore.Web that is given all the modules of a project at once.
+    internal static IReadOnlyList<IProjectModulesAnalyzer> ProjectModulesAnalyzers { get; } = [new DuplicateServiceNameAnalyzer()];
+
     protected override IReadOnlyList<IModuleAnalyzer> Analyzers => ModuleAnalyzers;
+
+    protected override void ConfigureHandlers(IRDCoreLSPHandlerConfigurationBuilder builder)
+    {
+        base.ConfigureHandlers(builder);
+        builder.WithHandler<ProjectModulesAnalyzerDiagnosticsHandler>();
+    }
+
+    // the base registers the diagnostics factory the handler makes its diagnostics with.
+    protected override void ConfigureServices(IServiceCollection services)
+    {
+        base.ConfigureServices(services);
+        foreach (var analyzer in ProjectModulesAnalyzers)
+        {
+            services.AddSingleton(analyzer);
+        }
+    }
 }

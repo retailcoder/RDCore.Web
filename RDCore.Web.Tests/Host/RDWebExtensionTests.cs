@@ -6,9 +6,13 @@ using RDCore.SDK.Model;
 using RDCore.SDK.Model.AST;
 using RDCore.SDK.Model.AST.Abstract;
 using RDCore.SDK.Model.AST.Declarations;
+using RDCore.SDK.Model.AST.Directives;
+using RDCore.SDK.Model.AST.Expressions;
 using RDCore.SDK.Model.Diagnostics;
 using RDCore.SDK.Model.Source;
+using RDCore.SDK.Model.Values.Intrinsic;
 using RDCore.SDK.Platform.Protocol;
+using RDCore.SDK.Workspace;
 using RDCore.Web.Diagnostics;
 using RDCore.Web.Endpoints;
 using RDCore.Web.Host;
@@ -18,7 +22,8 @@ namespace RDCore.Web.Tests.Host;
 
 /// <summary>
 /// RDCore.Web.Host as the platform starts it: the RDWeb extension, which its assembly declares a diagnostics provider of the <c>RDW</c> codes, as
-/// <c>rdc describe-ext</c> reads it, and whose handler answers <c>rdcore/diagnostics/document</c> with RDWeb's findings, each linked to its page.
+/// <c>rdc describe-ext</c> reads it, and whose handlers answer <c>rdcore/diagnostics/document</c> and <c>rdcore/diagnostics/projectModules</c> with RDWeb's
+/// findings, each linked to its page.
 /// </summary>
 [TestClass]
 public sealed class RDWebExtensionTests
@@ -32,7 +37,8 @@ public sealed class RDWebExtensionTests
     {
         var assembly = typeof(RDWebExtensionApp).Assembly;
 
-        CollectionAssert.Contains(ProvidedCorePlatformCapabilities.Reflect(assembly).ToArray(), nameof(DiagnoseDocument));
+        CollectionAssert.IsSubsetOf(new[] { nameof(DiagnoseDocument), nameof(DiagnoseProjectModules) },
+            ProvidedCorePlatformCapabilities.Reflect(assembly).ToArray());
         var prefix = assembly.GetCustomAttribute<DiagnosticPrefixAttribute>()!;
         Assert.AreEqual(RDWebDiagnostics.Prefix, prefix.Prefix);
         Assert.AreEqual(RDWebDiagnostics.HelpBaseUri, prefix.HelpBaseUri);
@@ -48,6 +54,56 @@ public sealed class RDWebExtensionTests
         Assert.IsNotEmpty(declared);
 
         CollectionAssert.AreEquivalent(declared, RDWebExtensionApp.ModuleAnalyzers.Select(analyzer => analyzer.GetType()).ToArray());
+    }
+
+    [TestMethod]
+    public void TheExtension_RunsEveryProjectModulesAnalyzerOfRDCoreWeb()
+    {
+        var declared = typeof(RDWebDiagnostics).Assembly.GetTypes()
+            .Where(type => type is { IsClass: true, IsAbstract: false } && typeof(IProjectModulesAnalyzer).IsAssignableFrom(type))
+            .ToArray();
+        Assert.IsNotEmpty(declared);
+
+        CollectionAssert.AreEquivalent(declared, RDWebExtensionApp.ProjectModulesAnalyzers.Select(analyzer => analyzer.GetType()).ToArray());
+    }
+
+    // SystemClock and FrozenClock: '@Service("IClock") on line 1, Implements IClock on line 2.
+    [TestMethod]
+    public async Task TheProjectModulesHandler_ReportsADuplicateServiceName_InEachClass_LinkedToItsPage()
+    {
+        static DiagnoseDocumentPayload Clock(string name, int version)
+        {
+            var file = new Uri($"file:///c:/app/{name}.cls");
+            SyntaxNodeId Node(int key) => new(file.ToString(), [key]);
+            SourceLocation Line(int line) => new() { Uri = file, Range = new SourceRange(line, 0, line, 19) };
+            var parse = new ModuleParseResult
+            {
+                SyntaxTree = new ModuleNode(Node(0), new() { Uri = file, Range = new SourceRange(0, 0, 4, 0) },
+                    [new ImplementsDirectiveNode(Node(1), Line(2), new SimpleNameExpressionNode(Node(2), Line(2), "IClock"))]),
+                Trivia =
+                [
+                    new CommentTriviaNode(Node(3), Line(1), "'@Service(\"IClock\")"),
+                    new AnnotationTriviaNode(Node(4), Line(1), RDWebAnnotations.Service,
+                        [new LiteralExpressionNode(Node(5), Line(1), new VBStringValue("IClock"))]),
+                ],
+            };
+            return new DiagnoseDocumentPayload(file, version, parse) { ModuleName = name, ModuleKind = ModuleType.ClassModule };
+        }
+
+        var handler = new ProjectModulesAnalyzerDiagnosticsHandler(DiagnosticFactory.DeclaredBy(typeof(RDWebExtensionApp).Assembly),
+            RDWebExtensionApp.ProjectModulesAnalyzers, NullLogger<ProjectModulesAnalyzerDiagnosticsHandler>.Instance);
+        var payload = new DiagnoseProjectModulesPayload(new Uri("file:///c:/app/.rdproj"), new RDCoreProject { Name = "App" },
+            [Clock("SystemClock", 4), Clock("FrozenClock", 9)]);
+
+        var result = await handler.Handle(new DiagnoseProjectModulesParams { Json = PlatformJson.Serialize(payload) }, TestContext.CancellationToken);
+
+        CollectionAssert.AreEquivalent(new[] { ("SystemClock.cls", 4), ("FrozenClock.cls", 9) },
+            result.Modules.Select(module => (module.Document.Segments[^1], module.SourceVersion)).ToArray());
+        foreach (var diagnostic in result.Modules.SelectMany(module => module.Diagnostics))
+        {
+            Assert.AreEqual(RDWebDiagnostics.DuplicateServiceName.ToString(), diagnostic.Code?.String);
+            Assert.AreEqual(new Uri($"{RDWebDiagnostics.HelpBaseUri}/rdw00005.html"), diagnostic.CodeDescription?.Href);
+        }
     }
 
     [TestMethod]

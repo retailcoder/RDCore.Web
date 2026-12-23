@@ -304,6 +304,7 @@ makes of the same name wins over the class ([§7.3](rdweb.7.0.hosting.md#73-the-
 |[`RDWebAnnotations.Service`](xref:RDCore.Web.Endpoints.RDWebAnnotations.Service)|The annotation's name.|
 |[`RDWebServiceReader`](xref:RDCore.Web.Services.RDWebServiceReader)|Reads the service a class declares, and the services of a program, each name once.|
 |[`RDWebService`](xref:RDCore.Web.Services.RDWebService)|A service: its name, its lifetime and its class.|
+|[`DuplicateServiceNameAnalyzer`](xref:RDCore.Web.Diagnostics.DuplicateServiceNameAnalyzer)|Reports [RDW00005](../diagnostics/rdw00005.md) in the editor, in each class of a project that declares a shared name.|
 
 ---
 ## 2.8 `'@ControllerFactory`
@@ -405,6 +406,7 @@ An annotation of any other name declares no endpoint: `FromAnnotation` returns `
 |A lifetime that is none of the three, a type the class does not implement, or a `'@Service` in a standard module is an error|`RDWebServiceReaderTests.AnUnknownLifetime_IsAServiceException_ThatNamesTheClassAndTheLifetime`, `RDWebServiceReaderTests.AServiceNamedForATypeTheClassDoesNotImplement_IsAServiceException_ThatNamesTheClassAndTheType`, `RDWebServiceReaderTests.AServiceAnnotationInAStandardModule_IsAServiceException_ThatNamesTheModule`|
 |A service of a class with a default instance is made by its factory|`RDWebServiceReaderTests.AServiceIsMadeByItsFactory_OnlyWhenItsClassHasADefaultInstance`|
 |Two classes of one service name are an error; distinct names are kept in order|`RDWebServiceReaderTests.TwoClassesOfOneServiceName_InAnyCase_AreAServiceException_ThatNamesBothClassesAndTheName`, `RDWebServiceReaderTests.ServicesOfDistinctNames_AreKept_InTheOrderTheyAreGiven`|
+|The editor reports a shared name in each class, related to the others; a `'@Service` the host refuses declares no name|`DuplicateServiceNameTests.TwoClassesOfOneServiceName_AreEachReported_AsAnError_AtTheirAnnotation_WithTheOtherAsRelated`, `DuplicateServiceNameTests.AServiceTheHostRefuses_DeclaresNoName_AndHidesNoOtherFinding`|
 |An endpoint's policies are its controller's `'@Authorize`, then its own, in the order written; `'@AllowAnonymous` is either's|`RDWebEndpointReaderTests.AnEndpointsPolicies_AreItsControllersAuthorize_ThenItsActions_InTheOrderWritten_AndAllowAnonymousIsEithers`|
 |An argument written as a name is its text, and one past the last parameter is not read|`RDWebEndpointReaderTests.AnArgumentWrittenAsAName_IsReadAsItsText_AndOneMoreThanTheAnnotationTakes_IsNotRead`|
 |A `'@KeptMachine` key left out or written as a number is `RDW00008`; a string or a name is not|`MalformedKeptMachineKeyTests.AKeyLeftOutOrWrittenAsANumber_IsReportedAsAnError`, `MalformedKeptMachineKeyTests.AKeyWrittenAsAStringOrAName_IsNotReported_NorAnArgumentPastIt`|

@@ -50,6 +50,8 @@ internal static class RDWebResources
     public static string Service_UnknownLifetime => Get(nameof(Service_UnknownLifetime));
     public static string Service_NotItsType => Get(nameof(Service_NotItsType));
     public static string Service_DuplicateName => Get(nameof(Service_DuplicateName));
+    public static string DuplicateServiceName_Message => Get(nameof(DuplicateServiceName_Message));
+    public static string DuplicateServiceName_Related => Get(nameof(DuplicateServiceName_Related));
     public static string NonObjectFactoryParameter_Message => Get(nameof(NonObjectFactoryParameter_Message));
     public static string StatusCodeOutOfRange_Message => Get(nameof(StatusCodeOutOfRange_Message));
     public static string MalformedKeptMachineKey_Message => Get(nameof(MalformedKeptMachineKey_Message));
