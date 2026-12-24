@@ -7,7 +7,7 @@
 <hr/>
 
 > [!NOTE]
-> RDCore.Web est une préversion alpha ([v0.3.0-alpha](https://github.com/rubberduck-vba/RDCore.Web/releases/tag/v0.3.0-alpha)). Son hôte sert les points de terminaison d'un programme composé : voir [Ce qui fonctionne](#ce-qui-fonctionne).
+> RDCore.Web est une préversion alpha ([v0.4.0-alpha](https://github.com/rubberduck-vba/RDCore.Web/releases/tag/v0.4.0-alpha)). Son hôte sert les points de terminaison d'un programme composé : voir [Ce qui fonctionne](#ce-qui-fonctionne).
 
 ---
 ## Ce que c'est
@@ -41,9 +41,11 @@ End Function
 |Les machines gardées : une machine pour chaque clé d'un contrôleur qui a `'@KeptMachine`, créée par `'@NewMachine` et jamais réinitialisée entre ses requêtes|Fonctionne.|
 |Les services et le démarrage : `Program.Run`, les classes `'@Service`, les fabriques des contrôleurs qui ont une instance par défaut, et les filtres|Fonctionne.|
 |Les valeurs JSON : les objets des classes de l'espace de travail, les tableaux typés et `Collection`, et la bibliothèque `RDJson` pour le code VBA|Fonctionne, dans les arguments et la valeur d'un point de terminaison, et dans le code VBA.|
+|Les bases de données : du SQL constant sur une base PostgreSQL de la configuration de l'hôte, ses valeurs données par `@Nom`, au moyen de [`RDWeb.Databases`](specs/rdweb.11.0.databases.md)|Fonctionne.|
 |Le [document OpenAPI](specs/rdweb.9.0.openapi.md) à `/openapi/v1.json`, et sa page Swagger UI à `/swagger`|Fonctionne, par défaut dans l'environnement Development.|
-|Les [diagnostics](diagnostics/rdw00001.md) `RDW00001` à `RDW00008`, chacun avec sa page|Fonctionne dans une plateforme RDCore qui charge l'extension RDWeb.|
+|Les [diagnostics](diagnostics/rdw00001.md) `RDW00001` à `RDW00009`, chacun avec sa page|Fonctionne dans une plateforme RDCore qui charge l'extension RDWeb.|
 |L'hôte : le programme d'une composition (`--RDWeb:Composition`), ses points de terminaison, les fichiers de sa racine web, et l'hôte externe de ses propres machines|Fonctionne.|
+|Un site public : des pages HTML à des adresses propres, votre propre page `404`, la mise en cache longue d'un dossier de la racine web ([fichiers statiques](specs/rdweb.7.0.hosting.md#75-static-files)) et vos [en-têtes de réponse](specs/rdweb.7.0.hosting.md#76-response-headers)|Fonctionne, quand la configuration de l'hôte les demande.|
 
 ---
 ## Pour la suite
