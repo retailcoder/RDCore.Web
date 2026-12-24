@@ -2,19 +2,19 @@
 
   <PropertyGroup>
     <!-- the single version source for every project; a release tag must equal v<VersionPrefix>[-suffix], the suffix passed as -p:VersionSuffix. -->
-    <VersionPrefix>0.2.0</VersionPrefix>
+    <VersionPrefix>0.3.0</VersionPrefix>
     <!-- the RDCore.SDK package every project builds on, which brings the RDCore.SDK.Protocols package it depends on: one version for all of them. A build
          on a package that is not published passes its version and feed, as -p:RDCoreSdkVersion and -p:RestoreConfigFile. -->
-    <RDCoreSdkVersion>0.5.0-alpha</RDCoreSdkVersion>
+    <RDCoreSdkVersion>0.6.0-alpha</RDCoreSdkVersion>
     <!-- the RDCore.Runtime.Hosting package the host loads a composition with. A build on a package that is not published passes its version and feed, as
          -p:RDCoreHostingVersion and -p:RestoreConfigFile. -->
-    <RDCoreHostingVersion>0.4.6-alpha</RDCoreHostingVersion>
+    <RDCoreHostingVersion>0.6.0-alpha</RDCoreHostingVersion>
     <!-- the .NET RDCore.SDK targets: the latest. -->
     <TargetFramework>net11.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <!-- one package per repository: RDCore.Web. Every other project says so by leaving this as it is. -->
+    <!-- RDCore.Web is an extension, published by PublishExtension.ps1: no project makes a package. -->
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
@@ -26,9 +26,6 @@
     <Copyright>Copyright © 2026 $(Company)</Copyright>
     <!-- the strings in a project's .resx are English; the .fr.resx beside it is the French satellite. -->
     <NeutralLanguage>en</NeutralLanguage>
-    <!-- the licence's text is LICENSE-GPLv3.md. -->
-    <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
-    <PackageProjectUrl>https://rubberduckvba.ca</PackageProjectUrl>
     <RepositoryUrl>https://github.com/retailcoder/RDCore.Web</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
   </PropertyGroup>

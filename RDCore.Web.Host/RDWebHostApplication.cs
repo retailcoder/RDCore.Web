@@ -1,6 +1,8 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Configuration.Json;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Options;
 using RDCore.Runtime.Hosting;
 using RDCore.SDK.Extensibility.Libraries;
 using RDCore.SDK.Runtime.Hosting;
@@ -11,6 +13,7 @@ using RDCore.Web.Runtime;
 using RDCore.Web.Runtime.Http;
 using RDCore.Web.Services;
 using System.Collections.Immutable;
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
@@ -143,13 +146,15 @@ public sealed class RDWebHostApplication : IAsyncDisposable
             return new RDWebHostApplication(app, null, null, null, null, []);
         }
 
-        // the RDWeb library's provider, the application's own: its HTTP client has the options of the application's configuration.
+        // the RDWeb library's provider, the application's own: its HTTP client has the options of the application's configuration, and every machine's
+        // RDWeb.Configuration has the values the configuration has now, as Program.Run's builder has them.
+        var settings = ConfigurationOf(app.Configuration);
         RDWebLibraryFactory? libraries = null;
         IComposedProgram? program = null;
         RDWebMachinePool? pool = null;
         try
         {
-            libraries = new RDWebLibraryFactory(app.Configuration.GetSection(HttpSection).Get<RDWebHttpOptions>() ?? new());
+            libraries = new RDWebLibraryFactory(app.Configuration.GetSection(HttpSection).Get<RDWebHttpOptions>() ?? new(), settings);
             program = await load(Path.GetFullPath(composition),
                 new ComposedProgramOptions
                 {
@@ -167,8 +172,15 @@ public sealed class RDWebHostApplication : IAsyncDisposable
             Dictionary<RDWebEndpoint, RDWebDispatch>? dispatches = null;
             if (RDWebDispatchPlanner.Applies(modules, services, endpoints))
             {
-                var configuration = await RDWebStartup.RunAsync(program, modules, ConfigurationOf(app.Configuration), cancellationToken);
+                var configuration = await RDWebStartup.RunAsync(program, modules, settings, cancellationToken);
                 var planner = RDWebDispatchPlanner.Create(modules, configuration, services, schemes);
+                // ASP.NET Core's authorization reads a policy by its name from the application's options, which nothing reads before it starts.
+                var authorization = app.Services.GetRequiredService<IOptions<AuthorizationOptions>>().Value;
+                foreach (var (name, policy) in planner.Policies)
+                {
+                    authorization.AddPolicy(name, policy);
+                }
+
                 dispatches = new Dictionary<RDWebEndpoint, RDWebDispatch>(ReferenceEqualityComparer.Instance);
                 foreach (var endpoint in endpoints)
                 {
@@ -182,8 +194,9 @@ public sealed class RDWebHostApplication : IAsyncDisposable
             }
 
             pool = await RDWebMachinePool.StartAsync(program, app.Configuration.GetSection(PoolSection).Get<RDWebMachinePoolOptions>() ?? new(),
-                cancellationToken);
+                cancellationToken, logger: app.Services.GetRequiredService<ILogger<RDWebMachinePool>>());
             var kept = new RDWebKeptMachines(program, app.Configuration.GetSection(KeptMachinesSection).Get<RDWebKeptMachinesOptions>() ?? new());
+            RDWebMetrics.Register(app.Services.GetRequiredService<IMeterFactory>(), pool, kept);
             app.MapRDWebEndpoints(endpoints, pool, kept, dispatches);
             if (app.Configuration.GetValue(OpenApiKey, defaultValue: app.Environment.IsDevelopment()))
             {
@@ -235,7 +248,8 @@ public sealed class RDWebHostApplication : IAsyncDisposable
         return options;
     }
 
-    // the host's configuration as Program.Run's builder is given it: each key that has a value, with its value, as a string.
+    // the host's configuration as RD-VBA reads it, from Program.Run's builder and from a parameter As RDWeb.Configuration: each key that
+    // has a value, with its value, as a string.
     private static JsonObject ConfigurationOf(IConfiguration configuration)
     {
         var values = new JsonObject();
@@ -250,8 +264,8 @@ public sealed class RDWebHostApplication : IAsyncDisposable
         return values;
     }
 
-    // the document is made at its first request, which reads the program's symbols once (IComposedProgram.JsonSchemasAsync), and served from then on. The
-    // Swagger UI page reads it by a path relative to its own, which holds under a path base.
+    // the document is made at its first request, which reads the program's symbols once (IComposedProgram.JsonSchemasAsync), and served from then on: one
+    // that failed is made again at the next request. The Swagger UI page reads it by a path relative to its own, which holds under a path base.
     private static void MapOpenApi(WebApplication app, IComposedProgram program, string title, ImmutableArray<RDWebEndpoint> endpoints, bool dispatched)
     {
         app.UseSwaggerUI(page =>
@@ -268,7 +282,12 @@ public sealed class RDWebHostApplication : IAsyncDisposable
             Task<string> made;
             lock (gate)
             {
-                made = document ??= MakeAsync();
+                if (document is null or { IsFaulted: true } or { IsCanceled: true })
+                {
+                    document = MakeAsync();
+                }
+
+                made = document;
             }
 
             return Results.Text(await made, "application/json; charset=utf-8");

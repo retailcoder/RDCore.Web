@@ -33,6 +33,9 @@
   <data name="Pool_MachineDidNotStop" xml:space="preserve">
     <value>The request ran past its deadline, and its machine did not stop.</value>
   </data>
+  <data name="Pool_MachineNotMade" xml:space="preserve">
+    <value>The pool could not make a machine.</value>
+  </data>
   <data name="Endpoint_BodyIsNoParameter" xml:space="preserve">
     <value>The body parameter '{0}' that '@FromBody names for {1}.{2} is not a parameter of the procedure.</value>
   </data>
@@ -87,11 +90,8 @@
   <data name="Startup_RecordedUnreadable" xml:space="preserve">
     <value>What Program.Run recorded cannot be read: RDWeb.Startup.Recorded did not return the configuration of a WebApplicationBuilder.</value>
   </data>
-  <data name="Startup_AuthenticationNotServed" xml:space="preserve">
-    <value>{0} has &apos;@Authorize or &apos;@AllowAnonymous, which only the RDCore.Web host serves: mapped without it, its endpoints serve nothing, so that nothing they protect is served to anyone.</value>
-  </data>
   <data name="Startup_NoFunction" xml:space="preserve">
-    <value>{0}, which {1} names, is not a public Function of the program. A factory is a public Function of its class; a registration or a filter names a public Function of a standard module.</value>
+    <value>{0}, which {1} names, is not a public Function of the program. A factory is a public Function of its class; a registration names a class of the program or a public Function of a standard module, and a filter names a public Function of a standard module.</value>
   </data>
   <data name="Startup_NonObjectParameter" xml:space="preserve">
     <value>The parameter &apos;{0}&apos; of {1} is not of an object type: it is given a service, and a service is an object. Declare it as the service&apos;s class or interface.</value>
@@ -139,7 +139,7 @@
     <value>{0} is not an HTTP status code: Results.Status takes a code from {1} to {2}, and raises error 5 for any other.</value>
   </data>
   <data name="MalformedKeptMachineKey_Message" xml:space="preserve">
-    <value>&apos;@KeptMachine needs its key, the route parameter whose value keys the controller&apos;s machines, written as a name or a string: &apos;@KeptMachine game.</value>
+    <value>&apos;@KeptMachine needs its key, the route parameter whose value keys the controller&apos;s machines, written as a name or a string, with a colon before any comment: &apos;@KeptMachine game : one per game.</value>
   </data>
   <data name="OpenApi_Value" xml:space="preserve">
     <value>The value the procedure returns.</value>
@@ -154,7 +154,7 @@
     <value>The status and body of the RDWeb.Result the procedure returns.</value>
   </data>
   <data name="OpenApi_RuntimeError" xml:space="preserve">
-    <value>A run-time error, or a run that did not complete.</value>
+    <value>A run-time error, or a run that did not complete. Such a 500 has the detail, the errorNumber and the errorCode in the Development environment only.</value>
   </data>
   <data name="OpenApi_Unavailable" xml:space="preserve">
     <value>No machine can run the request now.</value>
@@ -195,19 +195,22 @@
   <data name="Startup_PolicySchemeNotNamed" xml:space="preserve">
     <value>The policy {0} names the authentication scheme {1}, which Program.Run does not name.</value>
   </data>
-  <data name="Startup_KeptMachineAuthorized" xml:space="preserve">
-    <value>{0} has &apos;@Authorize, and its controller keeps a machine for each key (&apos;@KeptMachine): anyone who knows a key reaches its machine, so a kept machine is never behind &apos;@Authorize.</value>
-  </data>
   <data name="Hosting_KnownProxyInvalid" xml:space="preserve">
     <value>{0} holds &apos;{1}&apos;, which is not an IP address.</value>
   </data>
   <data name="Startup_AnnotationArguments" xml:space="preserve">
     <value>The &apos;@{0} of {1}, on line {2}, does not match its declaration: {3}. The host serves nothing rather than read it otherwise.</value>
   </data>
+  <data name="Startup_AnnotationNotRead" xml:space="preserve">
+    <value>The text after the &apos;@{0} of {1}, on line {2}, names &apos;@{3}, which nothing reads there. To give &apos;@{3} its effect, write it on a comment line of its own, in the module&apos;s declarations section or directly above its procedure; if the text is only a comment, start it with a colon. The host serves nothing until then.</value>
+  </data>
   <data name="Annotation_ArgumentMissing" xml:space="preserve">
     <value>its {0} is missing</value>
   </data>
   <data name="Annotation_ArgumentOfWrongKind" xml:space="preserve">
     <value>its {0} is not written as its declaration takes it ({1}; a string literal for Text)</value>
+  </data>
+  <data name="Annotation_LeftoverText" xml:space="preserve">
+    <value>text that is neither an argument nor another annotation follows it; a comment after an annotation starts with a colon, which makes a comment of the whole rest of the line, any annotation in it included</value>
   </data>
 </root>

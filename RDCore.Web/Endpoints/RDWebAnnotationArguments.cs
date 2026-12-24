@@ -6,7 +6,7 @@ using System.Globalization;
 namespace RDCore.Web.Endpoints;
 
 // the arguments of RDWeb's annotations, as the SDK reads them against their declarations (RDWebAnnotationDeclarations): a name is read as its text, and an
-// argument past the last parameter is part of the comment. The host refuses to start on an annotation it reads whose arguments the SDK finds in error
+// argument past the last parameter is ignored. The host refuses to start on an annotation it reads whose arguments the SDK finds in error
 // (Refusal), rather than read one as left out; the diagnostics read only valid ones, and never throw.
 internal static class RDWebAnnotationArguments
 {
@@ -14,6 +14,23 @@ internal static class RDWebAnnotationArguments
     // which the host refuses before it serves anything.
     public static string? TextOf(AnnotationTriviaNode annotation, string parameter)
         => RDWebAnnotations.Catalogue.Bind(annotation) is { IsValid: true } bound ? bound.ArgumentOf(parameter)?.Text : null;
+
+    // the startup error of the first annotation whose leftover text names one of RDWeb's, whoever declares the annotation; none when no text does. Nothing
+    // reads an annotation there: an '@Authorize would leave its endpoint open. It is asked before Refusal, whose message says to write a colon, which
+    // hides the annotation the text names.
+    public static RDWebStartupException? Unread(IEnumerable<AnnotationTriviaNode> annotations, string moduleName)
+    {
+        foreach (var annotation in annotations)
+        {
+            if (annotation.Leftover is { } leftover && leftover.Names.FirstOrDefault(name => RDWebAnnotations.Catalogue.Find(name) is not null) is { } unread)
+            {
+                return new RDWebStartupException(string.Format(CultureInfo.CurrentUICulture, RDWebResources.Startup_AnnotationNotRead, annotation.Name,
+                    moduleName, leftover.Range.Start.Line + 1, unread));
+            }
+        }
+
+        return null;
+    }
 
     // the startup error of the first of RDWeb's annotations whose arguments are in error (BoundAnnotation.Errors): where it is written, and each error;
     // none when every one is valid. owner is the module, or the procedure, the annotations are written on.
@@ -31,8 +48,11 @@ internal static class RDWebAnnotationArguments
         return null;
     }
 
-    // an error is an argument missing, or one not written as its parameter takes it.
-    private static string DescriptionOf(AnnotationArgumentMismatch error) => error.Kind is AnnotationArgumentMismatchKind.Missing
-        ? string.Format(CultureInfo.CurrentUICulture, RDWebResources.Annotation_ArgumentMissing, error.Parameter!.Name)
-        : string.Format(CultureInfo.CurrentUICulture, RDWebResources.Annotation_ArgumentOfWrongKind, error.Parameter!.Name, error.Parameter.Takes);
+    // an error is an argument missing, text left over after the annotation, which is no parameter's, or an argument not written as its parameter takes it.
+    private static string DescriptionOf(AnnotationArgumentMismatch error) => error.Kind switch
+    {
+        AnnotationArgumentMismatchKind.Missing => string.Format(CultureInfo.CurrentUICulture, RDWebResources.Annotation_ArgumentMissing, error.Parameter!.Name),
+        AnnotationArgumentMismatchKind.LeftoverText => RDWebResources.Annotation_LeftoverText,
+        _ => string.Format(CultureInfo.CurrentUICulture, RDWebResources.Annotation_ArgumentOfWrongKind, error.Parameter!.Name, error.Parameter.Takes),
+    };
 }

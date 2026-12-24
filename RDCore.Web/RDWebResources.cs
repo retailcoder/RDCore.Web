@@ -19,7 +19,6 @@ internal static class RDWebResources
     public static string Endpoint_NewMachineIsNotKept => Get(nameof(Endpoint_NewMachineIsNotKept));
     public static string Startup_RunFailed => Get(nameof(Startup_RunFailed));
     public static string Startup_RecordedUnreadable => Get(nameof(Startup_RecordedUnreadable));
-    public static string Startup_AuthenticationNotServed => Get(nameof(Startup_AuthenticationNotServed));
     public static string Startup_NoFunction => Get(nameof(Startup_NoFunction));
     public static string Startup_NonObjectParameter => Get(nameof(Startup_NonObjectParameter));
     public static string Startup_NoService => Get(nameof(Startup_NoService));
@@ -32,6 +31,7 @@ internal static class RDWebResources
     public static string Problem_MachinesFull => Get(nameof(Problem_MachinesFull));
     public static string Pool_NoMachineInTime => Get(nameof(Pool_NoMachineInTime));
     public static string Pool_MachineDidNotStop => Get(nameof(Pool_MachineDidNotStop));
+    public static string Pool_MachineNotMade => Get(nameof(Pool_MachineNotMade));
     public static string Endpoint_BodyIsNoParameter => Get(nameof(Endpoint_BodyIsNoParameter));
     public static string Endpoint_BodyIsRouteParameter => Get(nameof(Endpoint_BodyIsRouteParameter));
     public static string Request_BodyIsNotJson => Get(nameof(Request_BodyIsNotJson));
@@ -71,9 +71,10 @@ internal static class RDWebResources
     public static string Startup_NoDefaultScheme => Get(nameof(Startup_NoDefaultScheme));
     public static string Startup_PolicyNotAdded => Get(nameof(Startup_PolicyNotAdded));
     public static string Startup_PolicySchemeNotNamed => Get(nameof(Startup_PolicySchemeNotNamed));
-    public static string Startup_KeptMachineAuthorized => Get(nameof(Startup_KeptMachineAuthorized));
     public static string Hosting_KnownProxyInvalid => Get(nameof(Hosting_KnownProxyInvalid));
     public static string Startup_AnnotationArguments => Get(nameof(Startup_AnnotationArguments));
+    public static string Startup_AnnotationNotRead => Get(nameof(Startup_AnnotationNotRead));
     public static string Annotation_ArgumentMissing => Get(nameof(Annotation_ArgumentMissing));
     public static string Annotation_ArgumentOfWrongKind => Get(nameof(Annotation_ArgumentOfWrongKind));
+    public static string Annotation_LeftoverText => Get(nameof(Annotation_LeftoverText));
 }

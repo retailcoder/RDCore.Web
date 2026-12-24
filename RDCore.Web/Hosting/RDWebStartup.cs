@@ -8,14 +8,14 @@ using System.Text.Json.Nodes;
 
 namespace RDCore.Web.Hosting;
 
-// a service Program.Run registers: its name, its lifetime, and the Module.Function that makes one.
-internal sealed record class RDWebRegistration(string Name, RDWebServiceLifetime Lifetime, string Factory);
+// a service Program.Run registers: its name, its lifetime, and the Module.Function that makes one, or the class that is made (IsClass).
+internal sealed record class RDWebRegistration(string Name, RDWebServiceLifetime Lifetime, string Factory, bool IsClass);
 
 // an authentication scheme Program.Run names: its kind, as the builder names it (RDWebAuthenticationKind), and its name.
 internal sealed record class RDWebNamedScheme(string Kind, string Name);
 
-// a policy Program.Run adds: a user its scheme signs in, or the default scheme when it names none, who has the role and the claim it requires, when it
-// requires them, and the claim's value, when it gives one.
+// a policy Program.Run adds: a signed-in user, of its scheme when it names one, who has the role and the claim it requires, when it requires them, and
+// the claim's value, when it gives one.
 internal sealed record class RDWebPolicy(string Name, string RequiredRole, string RequiredClaim, string ClaimValue, string Scheme);
 
 // what Program.Run recorded with its builder: services, filters (each a Module.Function), authentication schemes and policies, each in the order it was added.
@@ -82,7 +82,7 @@ internal static class RDWebStartup
         return Read(result.Value);
     }
 
-    // what RDWeb.Startup.Recorded returned, the text of its JSON: { services: [{ name, lifetime, factory }], filters: [...],
+    // what RDWeb.Startup.Recorded returned, the text of its JSON: { services: [{ name, lifetime, factory or class }], filters: [...],
     // authentication: [{ scheme, name }], policies: [{ name, requiredRole, requiredClaim, claimValue, scheme }] }.
     public static RDWebApplicationConfiguration Read(JsonNode? recorded)
     {
@@ -96,7 +96,8 @@ internal static class RDWebStartup
         {
             var name = StringOf(entry, "name");
             var lifetime = Enum.TryParse<RDWebServiceLifetime>(StringOf(entry, "lifetime"), ignoreCase: true, out var parsed) ? parsed : throw Unreadable();
-            services.Add(new RDWebRegistration(name, lifetime, StringOf(entry, "factory")));
+            var isClass = entry is JsonObject registered && registered.ContainsKey("class");
+            services.Add(new RDWebRegistration(name, lifetime, StringOf(entry, isClass ? "class" : "factory"), isClass));
         }
 
         return new RDWebApplicationConfiguration(services.ToImmutable(),

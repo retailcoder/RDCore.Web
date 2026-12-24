@@ -74,8 +74,8 @@ a program that cannot be served makes none. A controller module that declares an
 ([§2.0](rdweb.2.0.annotations.md)), and so does a startup error ([§7.3](#73-the-request-dispatch)).
 
 Each request runs its action in RD-VBA, on a machine of the program: the action's value is the response's body
-([§5.1](rdweb.5.0.responses.md#51-returned-values)), and a run-time error is a `500` with problem details that give its number
-([§5.2](rdweb.5.0.responses.md#52-run-time-errors)).
+([§5.1](rdweb.5.0.responses.md#51-returned-values)), and a run-time error is a `500` with problem details, which give its number in the Development
+environment only ([§5.2](rdweb.5.0.responses.md#52-run-time-errors)).
 
 ```
 RDCore.Web.Host --RDWeb:Composition bin/Debug/NavalBattle.rdcomposition --webroot web/dist --urls http://localhost:5000
@@ -97,6 +97,8 @@ composition, and the host adds none of its own. A changed policy applies once th
 > allows every category by default and the host adds no restriction: only a policy that sets the `Environment` category to `Block` or `Halt`, in the platform
 > that composed the program, stops it.
 
+`Program.Run` is given these variables too, in its configuration ([§10.4](rdweb.10.0.http-client.md#104-credentials)).
+
 ---
 ## 7.3 The Request Dispatch
 
@@ -109,7 +111,7 @@ builders) are objects of the session, which RD-VBA code holds and compares as it
 
 The host serves a program with the RDWeb library's dispatch when the program has `Program.Run`, a `'@Service` class
 ([§2.7](rdweb.2.0.annotations.md#27-service)), a controller class with a default instance or that implements `IRequestHook` or `IErrorHook`, an
-action with a `RequestContext` parameter, or an action declared `As RDWeb.Result` ([§5.4](rdweb.5.0.responses.md#54-results)). It serves any other
+action with a `RequestContext` or an `RDWeb.Configuration` parameter, or an action declared `As RDWeb.Result` ([§5.4](rdweb.5.0.responses.md#54-results)). It serves any other
 program as each endpoint's procedure alone ([§7.1](#71-mapping-endpoints)).
 
 `Program.Run` is the program's entry point: a public `Sub Run` of the standard module `Program`. The host runs it once at startup, on a machine of its
@@ -118,11 +120,43 @@ that has a value, as a string), and records the application with it. A `Run` tha
 
 |With the builder|`Program.Run` records|
 |---|---|
-|`Services.AddScoped`, `Services.AddTransient`, `Services.AddSingleton`|A service: its name, the type a parameter declares, and the `Module.Function` that makes one. It wins over a `'@Service` class of its name.|
+|`Services.AddScoped`, `Services.AddTransient`, `Services.AddSingleton`|A service: its name, the type a parameter declares, and the class or the `Module.Function` that makes one ([Registering a Service](#registering-a-service)). It wins over a `'@Service` class of its name.|
 |`UseFilter`|A filter: a `Module.Function` that runs before each controller, in the order the filters are added.|
 |`Authentication.JwtBearer(Name)`, `Authentication.OpenIdConnect(Name)`|A scheme the host's configuration declares, by its name and its kind ([§7.4](#74-authentication)).|
-|`Authorization.AddPolicy(Name, [RequiredRole], [RequiredClaim], [ClaimValue], [Scheme])`|A policy that `'@Authorize` names ([§2.9](rdweb.2.0.annotations.md#29-authorize-and-allowanonymous)): a user its scheme, or the default scheme, signs in, who has the role and the claim, of the value when one is given. A policy needs a name, and a role, a claim or a scheme; a value needs its claim. Otherwise, error 5.|
+|`Authorization.AddPolicy(Name, [RequiredRole], [RequiredClaim], [ClaimValue], [Scheme])`|A policy that `'@Authorize` names ([§2.9](rdweb.2.0.annotations.md#29-authorize-and-allowanonymous)): a user signed in by its scheme or one another policy of the endpoint names, or, when none names one, by the default scheme, who has the role and the claim, of the value when one is given. A policy needs a name, and a role, a claim or a scheme; a value needs its claim. Otherwise, error 5.|
 |`Configuration`|Nothing: it reads the host's configuration.|
+
+#### Registering a Service
+
+```vb
+services.AddScoped IClock, SystemClock
+services.AddScoped "IClock", "Factories.Clock"
+```
+
+`AddScoped`, `AddTransient` and `AddSingleton` each require two arguments, the service's name and what makes it. Each argument is a class or a string,
+whatever the other one is.
+
+|Argument|A class|A string|
+|---|---|---|
+|`Name`|The service has the class's name.|The service's name.|
+|`Factory`|The class is made for the service: a class of the program that is the class `Name` names, or names it in an `Implements` statement.|A public `Function` of a standard module, as `Module.Function`.|
+
+The name of a class is a value when the class has a default instance (`VB_PredeclaredId = True`,
+[**MS-VBAL §5.2.4.1.2** Default Instance Variables Static Semantics](https://learn.microsoft.com/openspecs/microsoft_general_purpose_programming_languages/ms-vbal/189fb41b-cc3a-4999-a6d2-ba89f72d2870)),
+so an interface registered by its name has one too. Without it, the name does not compile under `Option Explicit`. RDWeb takes the class only: it
+reads neither the state of the default instance nor its default member, so what a service needs goes in its `Create`. Any other object of a class of the
+program, such as `New Cache`, is refused as `Factory` with error 5. ASP.NET Core's `AddSingleton` also takes an object that the program made; no RDWeb
+registration keeps one.
+
+A registered class is made by its public `Create` function, run on its default instance. The parameters of `Create` are given services, as those of any
+factory are. A class with no `Create` is made with `New`.
+
+Naming a class or an interface in `Program.Run` makes its default instance on the machine that runs `Run`, and its `Class_Initialize` runs the first time
+`Run` names it. The host lets go of these objects with that machine, before it serves a request. A registration makes no other object.
+
+When two registrations have one name, the last one is the service.
+
+#### Lifetimes
 
 A service's lifetime says when another object of it is made:
 
@@ -130,10 +164,20 @@ A service's lifetime says when another object of it is made:
 |---|---|
 |`Scoped`|One per request: each parameter that needs it in the request's run is given the same object.|
 |`Transient`|One for each parameter that needs it.|
-|`Singleton`|One per machine, kept between requests. A pool machine's reset after each request lets go of it ([§6.1](rdweb.6.0.machines.md#61-the-machine-pool)), so a singleton outlives a request only on a kept machine ([§6.2](rdweb.6.0.machines.md#62-kept-machines)). A singleton is given only singletons.|
+|`Singleton`|One per machine, kept between requests. A pool machine's reset after each request lets go of it ([§6.1](rdweb.6.0.machines.md#61-the-machine-pool)), so a singleton outlives a request only on a kept machine ([§6.2](rdweb.6.0.machines.md#62-kept-machines)). A singleton is given only singletons and the host's configuration.|
 
-Each parameter of a factory, a filter or a service's function is given the service its declared type names, made first. A parameter declared as
-`RequestContext` is given the request's context.
+An ASP.NET Core singleton is one object for the whole application. A counter or a cache in an RDWeb singleton is empty again at the pool's next request.
+
+Each parameter of a factory, a filter or a service's function is given the service its declared type names, made first. Two types of the
+library need no registration, and an action's parameter is given them too. Neither the route, the query string nor the body binds such a parameter.
+
+|Declared as|Given|
+|---|---|
+|`RDWeb.RequestContext`|The request's context. A singleton cannot take it.|
+|`RDWeb.Configuration`|The host's configuration, every setting of it, as `Program.Run` reads it with `builder.Configuration`: `settings.Item("Mail:Host")` is the setting's value, a string, or `Empty` for a key with no value.|
+
+Without `RDWeb.`, each name is the library's class unless the program has a module of that name. The host reads its configuration once, when it starts:
+a setting that changes later is read at the next start.
 
 ### Runtime Semantics
 
@@ -142,7 +186,7 @@ A request is one run on one machine, in this order:
 1. its `RequestContext`, made from its method, path, headers and user. It has every header of the request, `Authorization` and `Cookie` included. The
    user's roles are the values of the claims of each identity's own role claim type, so `ClaimsUser.IsInRole` answers what ASP.NET Core's
    `ClaimsPrincipal.IsInRole` answers for the same user. Its claims are only those of the types its scheme's `Claims` lists ([§7.4](#74-authentication)).
-   A request to a controller with `'@KeptMachine` is made by an anonymous user: no user's claims stay in the state the next request of its key reaches;
+   The user is that of this request, on a controller with `'@KeptMachine` too; what the program's code stores of it stays for its key's next caller;
 2. the services the run needs, each before the one it is given to;
 3. each filter, in order: one that returns `Nothing` lets the request go on, and one that returns a result answers the request, which skips to step 7;
 4. the factory, for a controller class with a default instance ([§2.8](rdweb.2.0.annotations.md#28-controllerfactory));
@@ -164,14 +208,16 @@ A startup error stops the host before it serves anything, and its pool makes no 
 |A parameter of a factory, a filter or a service is not of an object type ([RDW00006](../diagnostics/rdw00006.md)).|Declare it as the service's class or interface.|
 |Services need each other, so none of them can be made first.|Break the cycle.|
 |A `Singleton` is given a `Scoped` or a `Transient` service.|Make that service a `Singleton`, or the singleton shorter-lived.|
-|A factory is not a public `Function` of its class, or a registration or a filter names no public `Function` of a standard module.|Name a public `Function`.|
+|A factory is not a public `Function` of its class, or a filter or a registration's string names no public `Function` of a standard module.|Name a public `Function`.|
+|A registration names a class that is not a class module of the program, such as one of a project it references.|Register a class of the program, or a function of a standard module that makes the object.|
+|A registration names a class that is not of the service's type.|Add `Implements` and the interface to the class, or register the class under its own name.|
 |`Program.Run` names an authentication scheme that the host's configuration does not declare, or declares as another kind.|Declare it in `RDWeb:Authentication` ([§7.4](#74-authentication)), with its kind.|
 |The host's configuration declares a scheme that `Program.Run` does not name, or the program has no `Program.Run`.|Name it in `Program.Run`, or remove its section.|
-|`'@Authorize` with no policy, or a policy that names no scheme, and the host has no default scheme.|Declare one `JwtBearer` scheme, or name the scheme in the policy.|
+|No policy of an endpoint's `'@Authorize` names a scheme, the endpoint has no `'@AllowAnonymous`, and the host has no default scheme.|Declare one `JwtBearer` scheme, or name the scheme in a policy.|
 |`'@Authorize` names a policy that `Program.Run` does not add.|Add the policy.|
-|An annotation the host reads has a required argument left out, or an argument written as a number or an expression ([§2.0](rdweb.2.0.annotations.md)). The message names the annotation, its module or procedure, its line and how it differs.|Write the argument as a string or a name: `'@KeptMachine game`.|
+|An annotation the host reads has a required argument left out, an argument written as a number or an expression, or text after it with no colon ([§2.0](rdweb.2.0.annotations.md)). The message names the annotation, its module or procedure, its line and how it differs.|Write the argument as a string or a name, `'@KeptMachine game`, and a comment after a colon, `'@KeptMachine game : one per game`.|
+|The text after an annotation, with no colon, names one of RDWeb's annotations, on any line of a module that serves an endpoint, or after a `'@Service`: `'@Description "The orders" needs @Authorize "Admins"` ([§2.0](rdweb.2.0.annotations.md)). The message names both annotations, the module and the line.|Write the annotation it names on a comment line of its own, in the module's declarations section or directly above its procedure. If the text is only a comment, start it with a colon.|
 |A policy names a scheme that `Program.Run` does not name.|Name the scheme.|
-|`'@Authorize` on a controller with `'@KeptMachine`, or on one of its actions.|Remove it: anyone who knows a key reaches its machine.|
 |A scheme's section is not valid ([§7.4](#74-authentication)), or `RDWeb:ForwardedHeaders:KnownProxies` holds a value that is not an IP address.|Fix the key the message names.|
 
 ---
@@ -197,8 +243,8 @@ RDWeb__Authentication__Extension__Audiences=api://<application>
 RDWeb__Authentication__Extension__Claims=oid,tid
 ```
 
-The default scheme is the only `JwtBearer` scheme; with two or more there is none. It authenticates every request, and `'@Authorize` with no policy,
-or a policy that names no scheme, requires its user.
+The default scheme is the only `JwtBearer` scheme; with two or more there is none. It authenticates every request, and an endpoint with `'@Authorize`
+whose policies name no scheme requires its user.
 
 > [!NOTE]
 > **Not implemented.** The kinds `OpenIdConnect` and `StripeSignature` are a startup error.
@@ -241,7 +287,7 @@ The host runs the request through these steps, in this order:
 |The host serves the page's script|`RDWebHostApplicationTests.ThePagesScript_IsServed`|
 |Without a composition, the host loads no program and serves no endpoint|`RDWebHostApplicationTests.WithoutAComposition_TheHostLoadsNoProgram_AndServesNoEndpoint`|
 |A composed RD-VBA project's actions run in RD-VBA: a `GET` with its route and query arguments, a `POST` with its JSON body as an object of its class, each value as the response|`RDWebHostedControllerTests.AGetAction_RunsInRDVBA_WithItsRouteAndQueryArguments_AndItsValueIsTheResponse`, `RDWebHostedControllerTests.APostAction_RunsInRDVBA_WithItsBodyAsAnObjectOfItsClass_AndTheObjectItReturnsIsTheResponse`|
-|A run-time error of a composed project's action answers `500`, with its number|`RDWebHostedControllerTests.ARunTimeErrorOfAnAction_IsA500_WithTheErrorsNumberInItsProblemDetails`|
+|A run-time error of a composed project's action answers `500`, with its number in Development|`RDWebHostedControllerTests.ARunTimeErrorOfAnAction_IsA500_WithTheErrorsNumberInItsProblemDetails`|
 |A composition is loaded from its full path, with the host as its machines' external host, and its endpoints are served|`RDWebHostApplicationTests.AComposition_IsLoadedFromItsFullPath_WithTheHostAsItsMachinesExternalHost_AndItsControllersEndpointsAreServed`|
 |The host's own settings apply wherever it is started from, and the application's file and the command line win over them|`RDWebHostApplicationTests.TheHostsOwnSettings_ApplyWhereverItIsStartedFrom_UnderTheApplicationsFile_WhichIsUnderTheCommandLine`|
 |The pool's options are read from `RDWeb:Pool`|`RDWebHostApplicationTests.ThePoolsOptions_AreReadFromTheirSection`|
@@ -254,27 +300,42 @@ The host runs the request through these steps, in this order:
 |`ClaimsUser.IsInRole` answers what the request's user's `IsInRole` answers|`RDWebCallProviderTests.IsInRole_ReadsTheUsersRoles_AsTheHostsUserIsInRoleReadsThem`|
 |Each filter is a guard, in the order `Program.Run` added it|`RDWebHostDispatchTests.EachFilter_IsAGuard_InTheOrderProgramRunAddedIt_GivenTheServicesItTakes`|
 |A scoped service is made once per request, a transient one once for each parameter|`RDWebHostDispatchTests.AServiceTwoParametersTake_IsMadeOnce_WhenScoped_AndOnceForEach_WhenTransient`|
+|A program's `Program.Run` registers its services, which its controller's factory and its other services are given|`RDWebServicesIntegrationTests.AControllersCreate_IsGivenTheServicesProgramRunRegisters_EachMadeWithTheServicesItNeeds`|
+|The next request of a machine is given a new object of a scoped service; a singleton's object is the same only on a kept machine|`RDWebServicesIntegrationTests.TheNextRequestOfAMachine_IsGivenTheSameObject_OnlyOfASingleton_OnAKeptMachine`|
 |A service class is made by its `Create` on its default instance, or by `New`; a registration of its name wins|`RDWebHostDispatchTests.AServiceClass_IsMadeByItsCreate_OnItsDefaultInstance_OrByNew_AndARegistrationOfItsNameWins`|
+|A class that `Program.Run` registers is made by its `Create`, or by `New`; the last registration of a name wins|`RDWebHostDispatchTests.AClassProgramRunRegisters_IsMadeByItsCreate_GivenItsServices_OrByNew_AndTheLastRegistrationOfANameWins`|
 |What `ResponseOf` returns is the response|`RDWebHostDispatchTests.WhatResponseOfReturns_IsTheResponse`|
 |A `Sub` that returns no result answers `204`|`RDWebHostDispatchTests.ASubsValueThatIsNoResult_IsAnswered204`|
 |A program with no entry point, service or factory is served as each procedure's run alone|`RDWebHostDispatchTests.AProgramWithNoEntryPointServiceOrFactory_IsServedAsEachProceduresRunAlone`|
 |A `Program.Run` that does not complete is a startup error, and the pool makes no machine|`RDWebHostDispatchTests.AProgramRunThatDoesNotComplete_IsAStartupError_AndThePoolMakesNoMachine`|
+|A parameter declared `As RDWeb.Configuration` is given the host's configuration: a service's, a singleton's too, a filter's, a factory's and an action's|`RDWebHostConfigurationTests.EachParameterRDWebGivesByItsType_IsGivenTheConfiguration_FromOneCallOfTheRun`, `RDWebHostConfigurationTests.EachRequestOfAMachine_IsGivenTheConfiguration`|
+|Neither the query string nor the body binds an action's `Configuration` parameter|`RDWebHostConfigurationTests.AnActionsConfiguration_IsBoundFromNeitherTheQueryNorTheBody`|
+|`Configuration` alone is the library's class unless the program has a module of that name|`RDWebHostConfigurationTests.AParameterAsConfiguration_IsTheLibrarys_UnlessItNamesAModuleOfTheProgram`|
+|The configuration holds what `Program.Run`'s builder is given, as the host started; a key with no value is `Empty`|`RDWebHostConfigurationTests.TheConfiguration_HasWhatProgramRunsBuilderHas_AsTheHostStarted`, `RDWebCallProviderTests.TheHostsConfiguration_IsTheFactorys_OneObjectOfTheSession_AndIsEmptyForAKeyItHasNot`|
+|RDWeb writes no setting's value to a request's answer or its log lines, to the OpenAPI document, or to the startup error of a `Program.Run` that fails|`RDWebHostConfigurationTests.RDWeb_WritesNoSettingsValue_InAnAnswer_ALogLine_OrTheOpenApiDocument`, `RDWebHostConfigurationTests.AProgramRunThatFails_IsAStartupErrorWithNoSettingsValue_ThoughTheErrorsVerboseTextHasIt`|
 |A program the dispatch cannot serve is a startup error that names why|`RDWebHostDispatchTests.AProgramTheDispatchCannotServe_IsAStartupError_NamingWhy`|
 |A request hook's result is the response, and its `Nothing` lets the action run; an error hook's result answers the action's run-time error|`RDWebHooksControllerTests.ARequestHookThatGivesAResult_IsTheResponse`, `RDWebHooksControllerTests.ARequestHookThatGivesNothing_LetsTheActionAnswer`, `RDWebHooksControllerTests.AnErrorHook_AnswersTheActionsRunTimeError`, `RDWebHostedControllerTests.ARequestHookThatGivesAResult_IsTheResponse_AndTheActionDoesNotRun`, `RDWebHostedControllerTests.AnErrorHook_AnswersTheActionsRunTimeError_WithItsNumberAndTheRequestsPath`|
 |The context has the request's method, path, headers by name in any case, and user, which is one object|`RDWebCallProviderTests.TheContext_HasTheRequestsMethodPath_AndHeadersByNameInAnyCase`, `RDWebCallProviderTests.TheUser_HasTheClaimsTheHostGave_AndIsOneObject`, `RDWebCallProviderTests.ARequestWithNoUser_IsNotAuthenticated_AndHasNoClaim`|
 |The builder records services, schemes, policies and filters in order, and reads the configuration by key in any case|`RDWebCallProviderTests.ServicesSchemesPoliciesAndFilters_AreRecorded_EachInTheOrderItWasAdded`, `RDWebCallProviderTests.TheConfiguration_ReadsAKeyInAnyCase_AndIsEmptyForAKeyItHasNot`|
+|A registration takes two arguments, each a class or a string, and nothing is asked of a class's default instance|`RDWebCallProviderTests.ARegistration_RequiresItsTwoArguments_EachAVariantByValue`, `RDWebCallProviderTests.AServiceNamedByItsClasses_IsRecordedByThem_WithNothingAskedOfTheirObjects`|
+|A service given an object that is not its class's default instance raises error 5 and is not recorded|`RDWebCallProviderTests.AServiceGivenAnObjectThatIsNotItsClassesDefaultInstance_IsError5_AndIsNotRecorded`|
+|A service's argument that is neither raises the error of its coercion to a `String`|`RDWebCallProviderTests.AServiceArgumentThatIsNoClassAndNoText_IsItsCoercionsError`|
 |A service, a policy, a filter or a scheme the builder cannot record raises error 5|`RDWebCallProviderTests.AServiceWithNoNameOrNoFactory_IsError5`, `RDWebCallProviderTests.APolicyItCannotMeet_IsError5`, `RDWebCallProviderTests.AFilterOrASchemeWithNoName_IsError5`|
 |A member an object of the library does not have raises error 438|`RDWebCallProviderTests.AMemberAnObjectDoesNotHave_IsError438`|
 |A result's body is held for the result, and a response's for the response, and goes with it|`RDWebCallProviderTests.AnObjectABodyIs_IsHeldForTheResult_AndForItsResponse`|
 |A valid token reaches the action; RD-VBA reads only its scheme's claims, and every role|`RDWebAuthenticationTests.AValidToken_ReachesTheAction_AndRDVBAReadsOnlyTheAllowListedClaims_AndEveryRole`|
 |A policy's scheme authenticates its requests, with no default scheme|`RDWebAuthenticationTests.APolicysScheme_AuthenticatesItsRequests_ThoughThereIsNoDefaultScheme`|
-|A request to a kept machine's controller is made by an anonymous user|`RDWebAuthenticationTests.AKeptControllersRequest_IsMadeByAnAnonymousUser_ThoughItCarriesAValidToken`|
+|A request to a kept machine's controller is given its own caller's user|`RDWebAuthenticationTests.AKeptControllersRequest_IsGivenItsOwnCallersUser_AndNoOneElses`|
 |`X-Forwarded-Proto` is believed from loopback and the known proxies only|`RDWebAuthenticationTests.ForwardedProto_IsBelieved_FromLoopbackAndTheKnownProxiesOnly`|
 |Each startup error of authentication names why, and serves nothing|`RDWebAuthenticationTests.EachStartupError_NamesWhy_AndNoRequestIsServed`|
-|Without a valid token, an authorized endpoint answers `401` and runs nothing|`RDWebAuthenticationTests.AnAuthorizedEndpoint_Answers401WithProblemDetails_WithoutAValidToken_AndRunsNothing`|
+|Without a valid token, an authorized endpoint answers `401` and runs nothing|`RDWebAuthenticationTests.AnAuthorizedEndpoint_Answers401_WithoutAValidToken_AndRunsNothing`|
 |A policy's role and claim are read from the token; a user who fails it is answered `403`|`RDWebAuthenticationTests.APolicysRole_IsTheTokensRoles`, `RDWebAuthenticationTests.APolicysClaim_IsReadFromTheToken_NotFromTheAllowList`|
 |`'@AllowAnonymous` lifts the controller's `'@Authorize` for its action only|`RDWebAuthenticationTests.AllowAnonymous_LiftsTheControllersAuthorize_ForItsActionOnly`|
-|Mapped without the host, an endpoint with `'@Authorize` or `'@AllowAnonymous` is refused|`RDWebEndpointsHostingTests.AnEndpointWithAuthorizeOrAllowAnonymous_IsNeverMappedWithoutTheHost_SoNothingItProtectsIsServed`|
+|`'@Authorize` and `'@AllowAnonymous` answer as `[Authorize]` and `[AllowAnonymous]` do|`RDWebAuthorizeParityTests.ARequestToAnAuthorizedAction_IsAnsweredAsAspNetCoresAuthorizeAnswersIt`, `RDWebAuthorizeParityTests.APolicyNameOfSpaces_IsTheDefaultPolicy_AsForAspNetCore`|
+|With two schemes, a policy with no scheme and a bare `'@Authorize` join the named one|`RDWebAuthorizeParityTests.WithTwoSchemes_APolicyWithNoSchemeAndABareAuthorize_JoinTheNamedOne_AsForAspNetCore`, `RDWebAuthorizeParityTests.WithTwoSchemes_TwoPoliciesOfTwoSchemes_AreAnsweredAsAspNetCoreAnswersThem`|
+|An anonymous action under `'@Authorize` is served, and knows its user|`RDWebAuthorizeParityTests.WithTwoSchemes_ABareAuthorizeUnderAllowAnonymous_IsServed_AsAspNetCoreServesIt`, `RDWebAuthorizeParityTests.AnAllowAnonymousAction_UnderAPolicyOfAScheme_KnowsItsUser_AsAspNetCoresDoes`|
+|Mapped without the host, the application's own policies apply, and one without `UseAuthorization` runs nothing|`RDWebAuthorizeParityTests.MappedIntoAnotherApplication_AuthorizeUsesItsOwnPolicies`, `RDWebAuthorizeParityTests.MappedIntoAnApplicationWithoutAuthorization_AnAuthorizedEndpointRunsNothing`|
+|A kept controller with `'@Authorize` asks every request for its user, before a program is made or reached|`RDWebAuthenticationTests.AKeptControllerWithAuthorize_AsksEveryRequestForItsUser_BeforeAProgramIsMadeOrReached`|
 |The controller's `'@Authorize` and the action's policy both apply|`RDWebAuthenticationTests.TheControllersAuthorize_AndTheActionsPolicy_BothApply`|
 |An annotation the host reads whose arguments do not match its declaration stops the host, naming where and how|`RDWebAuthenticationTests.AnAnnotationWhoseArgumentsDoNotMatchItsDeclaration_IsAStartupError_NamingWhereAndHow`|
 |`'@Authorize Admins` and `'@Authorize("Admins", "Editors")` each require the Admins policy alone|`RDWebAuthenticationTests.AnAuthorizeWrittenAsAName_OrWithMoreArguments_RequiresItsOnePolicy`|

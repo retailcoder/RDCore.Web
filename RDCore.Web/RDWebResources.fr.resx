@@ -33,6 +33,9 @@
   <data name="Pool_MachineDidNotStop" xml:space="preserve">
     <value>La requête a dépassé son échéance, et sa machine ne s'est pas arrêtée.</value>
   </data>
+  <data name="Pool_MachineNotMade" xml:space="preserve">
+    <value>Le bassin n'a pas pu créer une machine.</value>
+  </data>
   <data name="Endpoint_BodyIsNoParameter" xml:space="preserve">
     <value>Le paramètre de corps '{0}' que '@FromBody nomme pour {1}.{2} n'est pas un paramètre de la procédure.</value>
   </data>
@@ -87,11 +90,8 @@
   <data name="Startup_RecordedUnreadable" xml:space="preserve">
     <value>Ce que Program.Run a enregistré ne peut être lu : RDWeb.Startup.Recorded n&apos;a pas retourné la configuration d&apos;un WebApplicationBuilder.</value>
   </data>
-  <data name="Startup_AuthenticationNotServed" xml:space="preserve">
-    <value>{0} porte &apos;@Authorize ou &apos;@AllowAnonymous, que seul l&apos;hôte de RDCore.Web sert : mappés sans lui, ses points de terminaison ne servent rien, pour que rien de ce qu&apos;ils protègent ne soit servi à quiconque.</value>
-  </data>
   <data name="Startup_NoFunction" xml:space="preserve">
-    <value>{0}, que nomme {1}, n&apos;est pas une Function publique du programme. Une fabrique est une Function publique de sa classe; un enregistrement ou un filtre nomme une Function publique d&apos;un module standard.</value>
+    <value>{0}, que nomme {1}, n&apos;est pas une Function publique du programme. Une fabrique est une Function publique de sa classe; un enregistrement nomme une classe du programme ou une Function publique d&apos;un module standard, et un filtre nomme une Function publique d&apos;un module standard.</value>
   </data>
   <data name="Startup_NonObjectParameter" xml:space="preserve">
     <value>Le paramètre « {0} » de {1} n&apos;est pas d&apos;un type objet : il reçoit un service, et un service est un objet. Déclarez-le comme la classe ou l&apos;interface du service.</value>
@@ -139,7 +139,7 @@
     <value>{0} n&apos;est pas un code d&apos;état HTTP : Results.Status prend un code de {1} à {2}, et lève l&apos;erreur 5 pour tout autre.</value>
   </data>
   <data name="MalformedKeptMachineKey_Message" xml:space="preserve">
-    <value>&apos;@KeptMachine demande sa clé, le paramètre de route dont la valeur sert de clé aux machines du contrôleur, écrite comme un nom ou une chaîne : &apos;@KeptMachine game.</value>
+    <value>&apos;@KeptMachine demande sa clé, le paramètre de route dont la valeur sert de clé aux machines du contrôleur, écrite comme un nom ou une chaîne, avec un deux-points avant tout commentaire : &apos;@KeptMachine game : une par partie.</value>
   </data>
   <data name="OpenApi_Value" xml:space="preserve">
     <value>La valeur que la procédure renvoie.</value>
@@ -154,7 +154,7 @@
     <value>Le statut et le corps du RDWeb.Result que la procédure renvoie.</value>
   </data>
   <data name="OpenApi_RuntimeError" xml:space="preserve">
-    <value>Une erreur d&apos;exécution, ou une exécution qui ne s&apos;est pas terminée.</value>
+    <value>Une erreur d&apos;exécution, ou une exécution qui ne s&apos;est pas terminée. Une telle réponse 500 n&apos;a le detail, l&apos;errorNumber et l&apos;errorCode que dans l&apos;environnement Development.</value>
   </data>
   <data name="OpenApi_Unavailable" xml:space="preserve">
     <value>Aucune machine ne peut exécuter la requête pour l&apos;instant.</value>
@@ -195,19 +195,22 @@
   <data name="Startup_PolicySchemeNotNamed" xml:space="preserve">
     <value>La stratégie {0} nomme le schéma d&apos;authentification {1}, que Program.Run ne nomme pas.</value>
   </data>
-  <data name="Startup_KeptMachineAuthorized" xml:space="preserve">
-    <value>{0} porte &apos;@Authorize, et son contrôleur garde une machine pour chaque clé (&apos;@KeptMachine) : quiconque connaît une clé atteint sa machine, alors une machine gardée n&apos;est jamais derrière &apos;@Authorize.</value>
-  </data>
   <data name="Hosting_KnownProxyInvalid" xml:space="preserve">
     <value>{0} contient &apos;{1}&apos;, qui n&apos;est pas une adresse IP.</value>
   </data>
   <data name="Startup_AnnotationArguments" xml:space="preserve">
     <value>Le &apos;@{0} de {1}, à la ligne {2}, ne correspond pas à sa déclaration : {3}. L&apos;hôte ne sert rien plutôt que de le lire autrement.</value>
   </data>
+  <data name="Startup_AnnotationNotRead" xml:space="preserve">
+    <value>Le texte qui suit le &apos;@{0} de {1}, à la ligne {2}, nomme &apos;@{3}, que rien ne lit à cet endroit. Pour que &apos;@{3} ait son effet, écrivez-le sur sa propre ligne de commentaire, dans la section des déclarations du module ou directement au-dessus de sa procédure; si le texte n&apos;est qu&apos;un commentaire, commencez-le par un deux-points. L&apos;hôte ne sert rien d&apos;ici là.</value>
+  </data>
   <data name="Annotation_ArgumentMissing" xml:space="preserve">
     <value>son {0} manque</value>
   </data>
   <data name="Annotation_ArgumentOfWrongKind" xml:space="preserve">
     <value>son {0} n&apos;est pas écrit comme sa déclaration le prend ({1}; un littéral de chaîne pour Text)</value>
+  </data>
+  <data name="Annotation_LeftoverText" xml:space="preserve">
+    <value>du texte qui n&apos;est ni un argument ni une autre annotation le suit; un commentaire après une annotation commence par un deux-points, qui met en commentaire tout le reste de la ligne, annotations comprises</value>
   </data>
 </root>

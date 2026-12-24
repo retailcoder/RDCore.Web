@@ -15,7 +15,7 @@ Ce dépôt est celui de **RDCore.Web**, le cadriciel web de [RDCore](https://git
 
 ## Installation
 
-La dernière version est [v0.1.0-alpha](https://github.com/rubberduck-vba/RDCore.Web/releases/tag/v0.1.0-alpha), une préversion alpha. Elle ne joint aucun fichier : RDCore.Web se compile à partir de ses sources à cette étiquette ([Compiler à partir des sources](#compiler-à-partir-des-sources)). À partir de la racine du dépôt, `PublishExtension.ps1` compile l'hôte et le publie dans une plateforme RDCore comme extension RDWeb :
+La dernière version est [v0.3.0-alpha](https://github.com/rubberduck-vba/RDCore.Web/releases/tag/v0.3.0-alpha), une préversion alpha. Elle ne joint aucun fichier : RDCore.Web se compile à partir de ses sources à cette étiquette ([Compiler à partir des sources](#compiler-à-partir-des-sources)). À partir de la racine du dépôt, `PublishExtension.ps1` compile l'hôte et le publie dans une plateforme RDCore comme extension RDWeb :
 
 ```
 ./PublishExtension.ps1 -PlatformRoot <dossier de la plateforme>
@@ -32,9 +32,9 @@ dotnet test RDCore.Web.slnx
 
 | Projet | Ce que c'est |
 |---|---|
-| `RDCore.Web` | La bibliothèque du cadriciel, et le paquet du dépôt. Elle s'appuie sur RDCore.SDK et ASP.NET Core. |
+| `RDCore.Web` | La bibliothèque du cadriciel. Elle s'appuie sur RDCore.SDK et ASP.NET Core. |
 | `RDCore.Web.Host` | L'hôte ASP.NET Core qui sert une application. Lancé par une plateforme RDCore, il est l'extension RDWeb, qui signale les diagnostics `RDW`; `PublishExtension.ps1` le publie dans le dossier `Extensions/RDCore.Web/` d'une plateforme. |
-| `RDCore.Web.Runtime` | La bibliothèque `RDWeb` que les projets RD-VBA référencent par son nom : le fournisseur qui exécute ses appels, que l'hôte donne à ses machines et que l'hôte d'environnement de la plateforme charge à partir du dossier de l'extension. Elle ne référence que RDCore.SDK. |
+| `RDCore.Web.Runtime` | La bibliothèque `RDWeb` que les projets RD-VBA référencent par son nom : le fournisseur qui exécute ses appels, que l'hôte donne à ses machines et que l'hôte d'environnement de la plateforme charge à partir du dossier de l'extension. Elle référence RDCore.SDK et Npgsql. |
 | `RDCore.Web.Tests` | Les tests (MSTest). |
 
 Le paquet RDCore.SDK vient de nuget.org, à la version que fixe `Directory.Build.props` (`RDCoreSdkVersion`). Une compilation sur un paquet qui n'est pas publié passe sa version et sa source, avec `-p:RDCoreSdkVersion` et `-p:RestoreConfigFile`.

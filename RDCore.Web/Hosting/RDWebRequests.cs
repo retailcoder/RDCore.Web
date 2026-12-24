@@ -1,5 +1,8 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using RDCore.SDK.Platform.Protocol;
 using RDCore.SDK.Runtime.Hosting;
 using RDCore.Web.Endpoints;
@@ -7,7 +10,6 @@ using RDCore.Web.Machines;
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -19,6 +21,9 @@ internal static class RDWebRequests
 {
     // how many seconds a refused request is asked to wait before it tries again: a refusal is the pool being busy, which a moment can change.
     private const string RetryAfterSeconds = "1";
+
+    // a key given twice in one object is refused: a JsonObject cannot hold it.
+    private static readonly JsonDocumentOptions UniqueKeys = new() { AllowDuplicateProperties = false };
 
     // dispatch is the endpoint's run with RDWeb's dispatch (RDWebDispatchPlanner); null for a program served as each endpoint's procedure alone.
     public static async Task ServeAsync(HttpContext context, RDWebEndpoint endpoint, RDWebMachinePool pool, RDWebKeptMachines? keptMachines,
@@ -49,18 +54,17 @@ internal static class RDWebRequests
                 return;
             }
 
-            try
-            {
-                arguments[body] = await JsonNode.ParseAsync(request.Body, cancellationToken: context.RequestAborted);
-            }
-            catch (JsonException)
+            var (isRead, json) = await ReadBodyAsync(request.Body, context.RequestAborted);
+            if (!isRead)
             {
                 await Results.Problem(RDWebResources.Request_BodyIsNotJson, statusCode: StatusCodes.Status400BadRequest).ExecuteAsync(context);
                 return;
             }
+
+            arguments[body] = json;
         }
 
-        var invocation = dispatch?.InvocationOf(RequestOf(context, dispatch.Claims, anonymous: endpoint.KeptMachineKey is not null), arguments.ToImmutable())
+        var invocation = dispatch?.InvocationOf(RequestOf(context, dispatch.Claims), arguments.ToImmutable())
             ?? new ProgramInvocation(endpoint.ModuleName, endpoint.ProcedureName, arguments.ToImmutable());
         ProgramInvocationResult result;
         if (endpoint.KeptMachineKey is { } keyName)
@@ -92,14 +96,60 @@ internal static class RDWebRequests
         }
 
         await (dispatch is not null && result is { Outcome: ExecutionOutcome.Completed, HasValue: true }
-            ? AnswerOf(endpoint, result.Value)
-            : ResponseOf(endpoint, result)).ExecuteAsync(context);
+            ? AnswerOf(context, endpoint, result)
+            : ResponseOf(context, endpoint, result)).ExecuteAsync(context);
+    }
+
+    // the JSON the body holds, read whole: every key and string of it is decoded here, before the program runs. IsRead is false for a body that cannot be
+    // read, whatever the parser throws for it. The bytes are received before the try, so the catch covers only their parsing and decoding, and a request
+    // that is cancelled, too long or cut short ends as ASP.NET Core ends it.
+    private static async Task<(bool IsRead, JsonNode? Json)> ReadBodyAsync(Stream body, CancellationToken cancellationToken)
+    {
+        using var received = new MemoryStream();
+        await body.CopyToAsync(received, cancellationToken);
+        received.Position = 0;
+        try
+        {
+            var json = JsonNode.Parse(received, documentOptions: UniqueKeys);
+            Decode(json);
+            return (true, json);
+        }
+        catch (Exception)
+        {
+            return (false, null);
+        }
+    }
+
+    // the parser checks the form of the text, and decodes a key or a string only when it is asked for: enumerating an object decodes its keys. A number
+    // needs no decoding, as its digits are its value. The parser's own limit on depth (64) bounds the recursion.
+    private static void Decode(JsonNode? json)
+    {
+        switch (json)
+        {
+            case JsonObject members:
+                foreach (var (_, value) in members)
+                {
+                    Decode(value);
+                }
+
+                break;
+            case JsonArray elements:
+                foreach (var element in elements)
+                {
+                    Decode(element);
+                }
+
+                break;
+            case JsonValue value when value.GetValueKind() is JsonValueKind.String:
+                _ = value.GetValue<string>();
+                break;
+        }
     }
 
     // the request as RDWeb.Requests.ContextOf reads it: its method, its path, its headers by name (several values joined by a comma), and its user, signed
-    // in or not, with its roles and the claims RD-VBA reads: each of an identity a scheme signed in whose claims names its type. A kept machine's request is
-    // made by an anonymous user, so that no user's claims stay in what the next request with its key reaches.
-    internal static JsonObject RequestOf(HttpContext context, IReadOnlyDictionary<string, FrozenSet<string>> claimsRead, bool anonymous)
+    // in or not, with its roles and the claims RD-VBA reads: each of an identity a scheme signed in whose claims names its type. It is made of this request
+    // alone, on a kept machine too.
+    internal static JsonObject RequestOf(HttpContext context, IReadOnlyDictionary<string, FrozenSet<string>> claimsRead)
     {
         var headers = new JsonObject();
         foreach (var (name, values) in context.Request.Headers)
@@ -107,7 +157,7 @@ internal static class RDWebRequests
             headers[name] = values.ToString();
         }
 
-        var user = anonymous ? new ClaimsPrincipal(new ClaimsIdentity()) : context.User;
+        var user = context.User;
         var claims = new JsonArray();
         foreach (var claim in user.Identities.SelectMany(identity => identity.AuthenticationType is { } scheme && claimsRead.TryGetValue(scheme, out var read)
             ? identity.Claims.Where(each => read.Contains(each.Type)) : []))
@@ -136,12 +186,12 @@ internal static class RDWebRequests
 
     // what RDWeb.Requests.ResponseOf made of the run's value, an RDWeb.Response, as JSON by its members: an RDWeb.Result's status, location, detail and
     // body, or, for any other value, that value as the body of a Function's 200, and a Sub's 204.
-    internal static IResult AnswerOf(RDWebEndpoint endpoint, JsonNode? response)
+    internal static IResult AnswerOf(HttpContext context, RDWebEndpoint endpoint, ProgramInvocationResult result)
     {
-        if (response is not JsonObject answered || answered["IsResult"]?.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
+        if (result.Value is not JsonObject answered || answered["IsResult"]?.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
         {
-            return Results.Problem(statusCode: StatusCodes.Status500InternalServerError,
-                title: string.Format(CultureInfo.CurrentUICulture, RDWebResources.Problem_ResponseUnreadable, endpoint.ModuleName, endpoint.ProcedureName));
+            return Failure(context, endpoint, result, Results.Problem(statusCode: StatusCodes.Status500InternalServerError,
+                title: string.Format(CultureInfo.CurrentUICulture, RDWebResources.Problem_ResponseUnreadable, endpoint.ModuleName, endpoint.ProcedureName)));
         }
 
         var body = answered["Body"];
@@ -179,30 +229,50 @@ internal static class RDWebRequests
         }
     }
 
-    private static IResult ResponseOf(RDWebEndpoint endpoint, ProgramInvocationResult result) => result switch
+    // the category of the log of the requests RDWeb answers with a 500 of its own.
+    private const string LogCategory = "RDCore.Web.Requests";
+
+    // a 500 of RDWeb's own, not one the program chose: it is logged, and only Development is answered with what happened. An error's description can hold
+    // the program's data: it is in no log line, and in no response outside Development.
+    private static IResult Failure(HttpContext context, RDWebEndpoint endpoint, ProgramInvocationResult result, IResult inDevelopment)
+    {
+        // a visitor who left interrupted the run, which is not an error of the site.
+        if (result.Outcome is not ExecutionOutcome.Interrupted || !context.RequestAborted.IsCancellationRequested)
+        {
+            context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(LogCategory).LogError(
+                "{Module}.{Procedure} answered 500: {Outcome}, error {Number}.",
+                endpoint.ModuleName, endpoint.ProcedureName, result.Outcome, result.ErrorNumber);
+        }
+
+        return context.RequestServices.GetRequiredService<IHostEnvironment>().IsDevelopment()
+            ? inDevelopment
+            : Results.Problem(statusCode: StatusCodes.Status500InternalServerError);
+    }
+
+    private static IResult ResponseOf(HttpContext context, RDWebEndpoint endpoint, ProgramInvocationResult result) => result switch
     {
         { Outcome: ExecutionOutcome.Completed, HasValue: true } => Results.Text(result.Value?.ToJsonString() ?? "null", JsonContentType),
         { Outcome: ExecutionOutcome.Completed } => Results.NoContent(),
-        { Outcome: ExecutionOutcome.RuntimeError } => Results.Problem(
+        { Outcome: ExecutionOutcome.RuntimeError } => Failure(context, endpoint, result, Results.Problem(
             detail: result.ErrorMessage,
             statusCode: StatusCodes.Status500InternalServerError,
             title: string.Format(CultureInfo.CurrentUICulture, RDWebResources.Problem_RuntimeError, result.ErrorNumber),
-            extensions: new Dictionary<string, object?> { ["errorNumber"] = result.ErrorNumber, ["errorCode"] = result.ErrorCode }),
+            extensions: new Dictionary<string, object?> { ["errorNumber"] = result.ErrorNumber, ["errorCode"] = result.ErrorCode })),
         { Outcome: ExecutionOutcome.Refused } => Results.Problem(
             detail: result.ErrorMessage,
             statusCode: StatusCodes.Status503ServiceUnavailable,
             title: RDWebResources.Problem_Refused),
         // an End statement ends a kept machine, which is what the request asked for.
         { Outcome: ExecutionOutcome.Halted } when endpoint.KeptMachineKey is not null => Results.NoContent(),
-        { Outcome: ExecutionOutcome.NotFound } => Results.Problem(
+        { Outcome: ExecutionOutcome.NotFound } => Failure(context, endpoint, result, Results.Problem(
             detail: result.ErrorMessage,
             statusCode: StatusCodes.Status500InternalServerError,
-            title: string.Format(CultureInfo.CurrentUICulture, RDWebResources.Problem_NotFound, endpoint.ModuleName, endpoint.ProcedureName)),
-        _ => Results.Problem(
+            title: string.Format(CultureInfo.CurrentUICulture, RDWebResources.Problem_NotFound, endpoint.ModuleName, endpoint.ProcedureName))),
+        _ => Failure(context, endpoint, result, Results.Problem(
             detail: result.ErrorMessage,
             statusCode: StatusCodes.Status500InternalServerError,
             title: string.Format(
-                CultureInfo.CurrentUICulture, RDWebResources.Problem_DidNotComplete, endpoint.ModuleName, endpoint.ProcedureName, result.Outcome)),
+                CultureInfo.CurrentUICulture, RDWebResources.Problem_DidNotComplete, endpoint.ModuleName, endpoint.ProcedureName, result.Outcome))),
     };
 
     // a request that reached no kept machine.

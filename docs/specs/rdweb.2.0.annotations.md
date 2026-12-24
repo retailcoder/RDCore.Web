@@ -15,8 +15,15 @@ The RDWeb extension declares these annotations in its manifest, with a descripti
 knows them, and where each one is legal, without starting the extension.
 
 An argument is a string literal or a name, and the two are the same: `'@HttpGet orders` is `'@HttpGet("orders")`. An argument past an annotation's
-last parameter is part of the comment, and nothing reads it. The host refuses to start on an annotation whose required argument is left out, or is
-written as a number or an expression ([§7.3](rdweb.7.0.hosting.md#73-the-request-dispatch)).
+last parameter is ignored: `'@HttpGet("orders", "more")` is `'@HttpGet("orders")`. A comment after an annotation starts with a colon:
+`'@AllowAnonymous : temporary`. The host refuses to start on an annotation whose required argument is left out, or is written as a number or an
+expression, and on one that other text follows without the colon ([§7.3](rdweb.7.0.hosting.md#73-the-request-dispatch)).
+
+Nothing reads an annotation written in such text: `'@Description "The orders" needs @Authorize "Admins"` would leave an endpoint open. In a module that
+serves an endpoint, the host refuses to start when the text names one of the annotations below, on any line of the module and after any annotation,
+another extension's included. In a file of blocks, each block is a module of its own. In a class that serves none, only the text after its `'@Service` is
+checked. Write `'@Authorize "Admins"` on a comment line of its own, in the module's declarations section or directly above the procedure. A colon is for
+a comment only: it makes a comment of the whole rest of the line, and an annotation there has no effect.
 
 |Annotation|Kind|Written|Argument|
 |---|---|---|---|
@@ -193,11 +200,14 @@ The argument is a string literal: the name of a parameter of the procedure. The 
 
 ### Static Semantics
 
+A parameter that RDWeb gives by its type ([§7.3](rdweb.7.0.hosting.md#73-the-request-dispatch)) is bound by neither the body nor the query string, and the
+rules below leave it out.
+
 |Case|Effect|
 |---|---|
 |A `POST`, `PUT`, `PATCH` or `DELETE` endpoint|The body binds to the parameter named, matched without regard to case and written as the procedure spells it. The other parameters the route does not bind are bound from the query string.|
 |A `GET`, `HEAD` or `OPTIONS` endpoint|None: it binds no body, whatever `'@FromBody` names.|
-|A name that is not a parameter of the procedure|An error: `FromAnnotation` throws `RDWebEndpointException`, whose message names the parameter, the module and the procedure.|
+|A name that is not a parameter of the procedure, or is that of one RDWeb gives by its type|An error: `FromAnnotation` throws `RDWebEndpointException`, whose message names the parameter, the module and the procedure.|
 |A name that is a parameter the route binds|The same error.|
 
 A `POST`, a `PUT` or a `PATCH` with no `'@FromBody` still binds its body, to the first parameter the route does not bind; a `DELETE` binds none. Diagnostic
@@ -222,8 +232,9 @@ further parameter that neither the route nor the body binds.
 Option Explicit
 ```
 
-The argument is the name of a parameter of the controller's routes, written as a string literal or as a name: `'@KeptMachine game`. Left out, or written
-as a number or an expression, it is [RDW00008](../diagnostics/rdw00008.md), and the host does not start on a controller that has it.
+The argument is the name of a parameter of the controller's routes, written as a string literal or as a name: `'@KeptMachine game`. Left out, written as
+a number or an expression, or followed by text with no colon, it is
+[RDW00008](../diagnostics/rdw00008.md), and the host does not start on a controller that has it.
 
 ### Static Semantics
 
@@ -291,8 +302,8 @@ an object of the class ([§7.3](rdweb.7.0.hosting.md#73-the-request-dispatch)).
 |Name|The type a parameter declares to be given the service. The class is that type, or names it in an `Implements` statement ([**MS-VBAL §5.2.4.2** Implements Directive](https://learn.microsoft.com/openspecs/microsoft_general_purpose_programming_languages/ms-vbal/da526020-9b41-44a6-a5f3-47a7ac255a9e)). Without it, the class's own name.|
 |Lifetime|`Scoped` (one object per request), `Transient` (one for each parameter that needs it) or `Singleton` (one per machine), in any case. Without it, `Scoped`.|
 
-The object is a `New` one, or, for a class with a default instance, the one its `Create` function returns, run on the default instance. Names are compared
-without regard to case (**MS-VBAL §3.3.5** Identifier Tokens).
+The object is a `New` one, or, for a class with a default instance, the one its `Create` function returns, run on the default instance. `Create` can take
+other services, the request's context and the host's configuration. Names are compared without regard to case (**MS-VBAL §3.3.5** Identifier Tokens).
 `Read` throws `RDWebServiceException` for a `'@Service` that is not in a class module, a lifetime that is none of these, or a class that is not the type
 its name is and does not implement it. Two classes that declare one name are [RDW00005](../diagnostics/rdw00005.md). A registration that `Program.Run`
 makes of the same name wins over the class ([§7.3](rdweb.7.0.hosting.md#73-the-request-dispatch)).
@@ -347,16 +358,28 @@ of its parameters is given a service ([§7.3](rdweb.7.0.hosting.md#73-the-reques
 
 ### Static Semantics
 
-`'@Authorize` lets only a signed-in user reach the controller or the action: a user of the default scheme ([§7.4](rdweb.7.0.hosting.md#74-authentication)),
-or one who meets the policy it names. An action needs each `'@Authorize` of its controller and its own. `'@AllowAnonymous` lets any request reach the
-controller or the action, even when the controller has `'@Authorize`. Mapped without the host, by `MapRDWebEndpoints`, an endpoint with either is
-refused with an `RDWebStartupException`. A controller with `'@KeptMachine` ([§2.5](#25-keptmachine)) never has `'@Authorize`: anyone who knows a key
-reaches its machine.
+`'@Authorize` is ASP.NET Core's [`[Authorize]`](https://learn.microsoft.com/en-us/aspnet/core/security/authorization/simple), with the policy it names,
+and `'@AllowAnonymous` is `[AllowAnonymous]`: ASP.NET Core's authorization answers for both.
+
+|Case|Effect|
+|---|---|
+|`'@Authorize` with no policy|A signed-in user: of the default scheme ([§7.4](rdweb.7.0.hosting.md#74-authentication)), or of the schemes the endpoint's other policies name.|
+|`'@Authorize` on the controller and on the action|The request meets each.|
+|Policies of two schemes on one endpoint|The schemes add up: a token of either is tried against every policy, as in ASP.NET Core.|
+|`'@AllowAnonymous` on the controller or the action|Any request reaches the action, even when the controller has `'@Authorize`.|
+|An endpoint mapped without the host, by `MapRDWebEndpoints`|The schemes and the policies are those of the application it is mapped into. In an application without `UseAuthorization`, a request to an endpoint with `'@Authorize` fails and runs nothing.|
+
+On a controller with `'@KeptMachine` ([§2.5](#25-keptmachine)), authorization decides who may call the controller. It does not decide whose kept
+program a caller reaches: any signed-in user who meets the policies and knows or guesses another visitor's key reaches that program.
 
 ### Runtime Semantics
 
-A request with no valid token for the scheme its endpoint requires answers `401 Unauthorized`, and one whose user does not meet a policy answers
-`403 Forbidden`, both with problem details ([§5.3](rdweb.5.0.responses.md#53-other-outcomes)). Nothing runs for either.
+Where an endpoint requires a user, a request with no valid token answers `401 Unauthorized`, with the scheme's `WWW-Authenticate` header, and one whose
+user does not meet a policy answers `403 Forbidden`. Neither response has a body, and nothing runs for either.
+
+On a controller with `'@KeptMachine`, as on any other, `Context.User` (`Context` being the action's `RequestContext` parameter) is the user of the
+request being run, with or without `'@Authorize` ([§7.3](rdweb.7.0.hosting.md#73-the-request-dispatch)). The context is that request's and goes when it
+ends. What the program's code stores of a user stays for the next caller of that key.
 
 ### Implementation
 
@@ -396,6 +419,9 @@ An annotation of any other name declares no endpoint: `FromAnnotation` returns `
 |A module is read: a controller's procedures are its endpoints|`RDWebEndpointReaderTests.AnHttpGetProcedureOfAController_IsAnEndpoint_OnTheControllersRouteAndItsOwn`, `RDWebEndpointReaderTests.AModuleThatIsNoController_DeclaresNoEndpoint`|
 |A controller serves its endpoints with a default instance or without; a predeclared class that is not a controller declares none|`RDWebEndpointReaderTests.AController_ServesItsEndpoints_WhetherOrNotItHasADefaultInstance`, `RDWebEndpointReaderTests.AClassWithADefaultInstanceThatIsNoController_DeclaresNoEndpoint_AndIsNoError`|
 |`'@Controller` only in the declarations section, or above a block's header|`RDWebEndpointReaderTests.AControllerAnnotationAfterTheFirstProcedure_DoesNotMakeTheModuleAController`, `RDWebEndpointReaderTests.InAFileOfBlocks_AControllerAnnotationAboveABlocksHeader_MakesThatBlocksModuleAController`|
+|What follows an annotation on its line is read, or stops the host|`RDWebEndpointReaderTests.WhatFollowsAnAnnotation_IsRead_OrIsAStartupError_NeverDropped`, `RDWebServiceReaderTests.TextLeftOverAfterAServiceAnnotation_IsAStartupError_ThatNamesTheAnnotationInIt`|
+|Text that names one of RDWeb's annotations stops the host on any line of a module that serves an endpoint, and in no other block of the file|`RDWebEndpointReaderTests.TextThatNamesAnAnnotation_IsAStartupError_WhereverItIsWritten_InAModuleThatServesAnEndpoint`, `RDWebEndpointReaderTests.InAFileOfBlocks_TextThatNamesAnAnnotation_IsAStartupError_OnlyInTheBlockThatServesAnEndpoint`|
+|Text after another extension's annotation stops the host only where it names one of RDWeb's|`RDWebEndpointReaderTests.TextAfterAnAnnotationThatIsNotRDWebs_IsAStartupError_OnlyWhereItNamesOneOfRDWebs`|
 |Only a public `Sub` or `Function` serves an endpoint|`RDWebEndpointReaderTests.AProcedureThatIsNotPublic_ServesNoEndpoint`, `RDWebEndpointReaderTests.AProcedureWithAnImplicitAccessModifier_IsPublic_AndASubServesAnEndpointToo`|
 |One endpoint per HTTP method annotation, in the order written|`RDWebEndpointReaderTests.EachHttpMethodAnnotationOfAProcedure_IsAnEndpoint_InTheOrderWritten_AndOtherAnnotationsAreNone`|
 |`'@KeptMachine` keys each endpoint of its controller; `'@NewMachine` marks only its own|`RDWebEndpointReaderTests.AKeptMachineAnnotationOfAController_KeysEachOfItsEndpoints_AndNewMachineMakesTheMachineOnlyWhereItIsWritten`, `RDWebEndpointReaderTests.AControllerWithoutKeptMachine_KeysNoEndpoint`, `RDWebEndpointTests.AnEndpointThatMakesTheMachine_SaysSo`|

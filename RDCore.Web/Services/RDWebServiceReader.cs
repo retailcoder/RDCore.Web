@@ -36,7 +36,8 @@ public static class RDWebServiceReader
     /// in no <c>Implements</c> statement.
     /// </exception>
     /// <exception cref="Hosting.RDWebStartupException">
-    /// The <c>'@Service</c> annotation's arguments do not match its declaration: more than two, or one that is not a string literal.
+    /// The <c>'@Service</c> annotation's arguments do not match its declaration: one not written as its parameter takes it, such as a number
+    /// where a name is, or text left over after them, which may name another of RDWeb's annotations.
     /// </exception>
     public static RDWebService? Read(ModuleParseResult parse, string moduleName, ModuleType moduleType)
     {
@@ -51,7 +52,7 @@ public static class RDWebServiceReader
             throw Refused(RDWebResources.Service_NotAClass, moduleName);
         }
 
-        if (RDWebAnnotationArguments.Refusal([service], moduleName) is { } refused)
+        if ((RDWebAnnotationArguments.Unread([service], moduleName) ?? RDWebAnnotationArguments.Refusal([service], moduleName)) is { } refused)
         {
             throw refused;
         }
@@ -66,7 +67,7 @@ public static class RDWebServiceReader
                 .FirstOrDefault() ?? throw Refused(RDWebResources.Service_UnknownLifetime, moduleName, writtenLifetime);
         }
 
-        if (!IsNamed(moduleName, name) && !module.GetImplementedInterfaceNames().Any(implemented => IsNamed(implemented, name)))
+        if (!IsOfType(module, moduleName, name))
         {
             throw Refused(RDWebResources.Service_NotItsType, moduleName, name);
         }
@@ -97,6 +98,10 @@ public static class RDWebServiceReader
 
         return read.ToImmutable();
     }
+
+    // whether a class is the type a service is named after: the class of that name, or one that names it in an Implements statement.
+    internal static bool IsOfType(ModuleNode module, string moduleName, string name)
+        => IsNamed(moduleName, name) || module.GetImplementedInterfaceNames().Any(implemented => IsNamed(implemented, name));
 
     // a name as an Implements statement writes it may be qualified with its project's name (RDWeb.IController): its last part is the type's own name.
     private static bool IsNamed(string written, string name)

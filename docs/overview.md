@@ -87,7 +87,8 @@ a controller holds. Code that uses Excel's or Access's objects (`Range`, `DoCmd`
 ## Calling other web services
 
 The RDWeb library's `HttpClient` module sends a request to another web service and reads its response, as .NET's `HttpClient` does. A key or a token the
-call needs is a credential of the host's configuration, which the client adds to the request: the program names it and never reads it.
+call needs is a credential of the host's configuration, which the client adds to the request: the program names it and need not handle its secret,
+which the site's own code can still read ([§10.4](specs/rdweb.10.0.http-client.md#104-credentials)).
 
 ```vba
 Set request = HttpClient.CreateRequest("GET", "https://api.github.com/repos/rubberduck-vba/RDCore/releases/latest")
@@ -109,7 +110,7 @@ The reference describes the requests, the responses, the credentials and the err
 |A query string value binds the parameter of its name|`RDWebEndpointsHostingTests.AQueryStringValue_BindsTheParameterOfItsName_AndAParameterNothingBinds_GetsNoArgument`|
 |A `POST` body binds the parameter `'@FromBody` names, else the first parameter the route does not bind|`RDWebEndpointTests.ThePostBody_BindsTheParameterFromBodyNames_InTheSpellingOfTheProcedure`, `RDWebEndpointTests.ThePostBody_BindsTheFirstParameterTheRouteDoesNotBind`, `RDWebEndpointsHostingTests.APostedJsonBody_BindsTheBodyParameter_AsTheJsonItHolds`|
 |The value is the JSON body; no value is `204`|`RDWebEndpointsHostingTests.TheValueAProcedureReturns_IsTheJsonBodyOfTheResponse`, `RDWebEndpointsHostingTests.AProcedureThatReturnsNoValue_AnswersNoContent`|
-|A run-time error is `500` with its number and code|`RDWebEndpointsHostingTests.ARunTimeError_AnswersInternalServerError_WithTheErrorsNumberAndCode`|
+|In Development, a run-time error is `500` with its number and code|`RDWebEndpointsHostingTests.ARunTimeError_AnswersInternalServerError_WithTheErrorsNumberAndCode`|
 |A machine runs one request at a time|`RDWebMachinePoolTests.APoolOfOneMachine_RunsASecondRequestOnlyOnceTheFirstHasReturned`|
 
 ---

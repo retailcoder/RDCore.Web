@@ -15,7 +15,7 @@ This repository is for **RDCore.Web**, the web framework of [RDCore](https://git
 
 ## Installation
 
-The latest release is [v0.1.0-alpha](https://github.com/rubberduck-vba/RDCore.Web/releases/tag/v0.1.0-alpha), an alpha prerelease. It attaches no files: RDCore.Web builds from its source at that tag ([Building from source](#building-from-source)). From the repository root, `PublishExtension.ps1` builds the host and publishes it into an RDCore platform as the RDWeb extension:
+The latest release is [v0.3.0-alpha](https://github.com/rubberduck-vba/RDCore.Web/releases/tag/v0.3.0-alpha), an alpha prerelease. It attaches no files: RDCore.Web builds from its source at that tag ([Building from source](#building-from-source)). From the repository root, `PublishExtension.ps1` builds the host and publishes it into an RDCore platform as the RDWeb extension:
 
 ```
 ./PublishExtension.ps1 -PlatformRoot <platform folder>
@@ -32,9 +32,9 @@ dotnet test RDCore.Web.slnx
 
 | Project | What it is |
 |---|---|
-| `RDCore.Web` | The framework library, and the repository's package. It builds on RDCore.SDK and ASP.NET Core. |
+| `RDCore.Web` | The framework library. It builds on RDCore.SDK and ASP.NET Core. |
 | `RDCore.Web.Host` | The ASP.NET Core host that serves an application. Started by an RDCore platform, it is the RDWeb extension, which reports the `RDW` diagnostics; `PublishExtension.ps1` publishes it into a platform's `Extensions/RDCore.Web/` folder. |
-| `RDCore.Web.Runtime` | The `RDWeb` library that RD-VBA projects reference by name: the provider that runs its calls, which the host gives its machines and the platform's environment host loads from the extension's folder. It references RDCore.SDK only. |
+| `RDCore.Web.Runtime` | The `RDWeb` library that RD-VBA projects reference by name: the provider that runs its calls, which the host gives its machines and the platform's environment host loads from the extension's folder. It references RDCore.SDK and Npgsql. |
 | `RDCore.Web.Tests` | The tests (MSTest). |
 
 The RDCore.SDK package comes from nuget.org, at the version that `Directory.Build.props` sets (`RDCoreSdkVersion`). A build on a package that is not published passes its version and its feed, as `-p:RDCoreSdkVersion` and `-p:RestoreConfigFile`.
