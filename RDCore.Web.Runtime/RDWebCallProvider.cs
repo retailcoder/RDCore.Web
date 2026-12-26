@@ -12,6 +12,7 @@ using RDCore.SDK.Runtime.Libraries;
 using RDCore.SDK.Runtime.Shared;
 using RDCore.Web.Runtime.Data;
 using RDCore.Web.Runtime.Http;
+using System.Globalization;
 using System.Text.Json.Nodes;
 
 namespace RDCore.Web.Runtime;
@@ -31,9 +32,14 @@ internal sealed class RDWebCallProvider(IExtensionRuntime runtime, IRuntimeSessi
 {
     internal const string Library = "RDWeb";
 
+    private const string Singleton = "Singleton";
+
     // VBA's error 18, User interrupt occurred: what a call that the run's cancellation ends returns, with the session's break requested, so that no
     // handler runs.
     private const int UserInterrupt = 18;
+
+    // VBA's error 5, Invalid procedure call or argument, for an error whose description says what to write.
+    private const int InvalidProcedureCallOrArgument = 5;
 
     // VBA's error 9, Subscript out of range: a row the rows do not have.
     private const int SubscriptOutOfRange = 9;
@@ -358,7 +364,7 @@ internal sealed class RDWebCallProvider(IExtensionRuntime runtime, IRuntimeSessi
 
             (RDWebServiceCollection services, "ADDTRANSIENT") => Registered(call, services, "Transient"),
             (RDWebServiceCollection services, "ADDSCOPED") => Registered(call, services, "Scoped"),
-            (RDWebServiceCollection services, "ADDSINGLETON") => Registered(call, services, "Singleton"),
+            (RDWebServiceCollection services, "ADDSINGLETON") => Registered(call, services, Singleton),
 
             (RDWebAuthenticationBuilder authentication, "OPENIDCONNECT")
                 => Recorded(call, String(call, 1), name => authentication.Schemes.Add(("OpenIdConnect", name))),
@@ -371,9 +377,10 @@ internal sealed class RDWebCallProvider(IExtensionRuntime runtime, IRuntimeSessi
         };
     }
 
-    // a service is a name, the type a parameter declares, and a factory, a Module.Function or the class that is made: both are required. A parameter names
-    // the type of a service by its last part, so a service has the class's own name; a class that is made is the program's, so one of a project it
-    // references keeps its project's name (Shop.Prices), which no class of the program has.
+    // a service is a name, the text of the type a parameter declares, and a factory, the text of a class or a Module.Function, or an object: both are
+    // required. A scoped or transient service takes a class's default instance, which stands for its class. A singleton takes any object, which is the
+    // service: the host refuses one whose class can hold state. A class that is made is the program's, so an object of one of a project it references
+    // keeps its project's name (Shop.Prices), which no class of the program has.
     private RuntimeSemanticsEvaluationResult Registered(ExtensionCall call, RDWebServiceCollection services, string lifetime)
     {
         if (TextOrClass(call, 1, out var name, out var type) is { } noName)
@@ -381,38 +388,44 @@ internal sealed class RDWebCallProvider(IExtensionRuntime runtime, IRuntimeSessi
             return noName;
         }
 
+        if (type is not null)
+        {
+            return Refused(call, RDWebCallResources.Service_NotText, type.Name);
+        }
+
         if (TextOrClass(call, 2, out var factory, out var made) is { } noFactory)
         {
             return noFactory;
         }
 
-        if (type is not null)
+        if (name.Length == 0)
         {
-            name = type.Name;
+            return Refused(call, RDWebCallResources.Name_Empty, call.Request.Member.Name);
         }
 
+        var isSingleton = lifetime == Singleton;
         if (made is not null)
         {
             if (made.GetProperty(SymbolProperties.Library) is { Length: > 0 } project)
             {
                 factory = $"{project}.{made.Name}";
             }
-            else if (IsDefaultInstance(call.Value(2), made))
+            else if (isSingleton || IsDefaultInstance(call.Value(2), made))
             {
                 factory = made.Name;
             }
             else
             {
-                return call.InvalidArgument($"the factory is an object of {made.Name}, and a service is made of the class: name the class itself");
+                return Refused(call, RDWebCallResources.Service_ObjectFactory, call.Request.Member.Name, name, made.Name);
             }
         }
 
-        if (name.Length == 0 || factory.Length == 0)
+        if (factory.Length == 0)
         {
-            return call.InvalidArgument("a service needs a name and a factory");
+            return Refused(call, RDWebCallResources.Service_NoFactory, call.Request.Member.Name, name);
         }
 
-        services.Registrations.Add((name, lifetime, factory, made is not null));
+        services.Registrations.Add((name, lifetime, factory, made is null ? "factory" : isSingleton ? "instance" : "class"));
         return Success(VBVoidValue.Void);
     }
 
@@ -448,12 +461,17 @@ internal sealed class RDWebCallProvider(IExtensionRuntime runtime, IRuntimeSessi
 
     // a policy is met by a role, a claim, or a claim of a value, of a user its scheme signs in: a name, and a role, a claim or a scheme, are required, and
     // a value is a claim's.
-    private static RuntimeSemanticsEvaluationResult Policy(ExtensionCall call, RDWebAuthorizationBuilder authorization)
+    private RuntimeSemanticsEvaluationResult Policy(ExtensionCall call, RDWebAuthorizationBuilder authorization)
     {
         var (name, role, claim, value, scheme) = (String(call, 1), String(call, 2), String(call, 3), String(call, 4), String(call, 5));
-        if (name.Length == 0 || (role.Length == 0 && claim.Length == 0 && scheme.Length == 0) || (value.Length != 0 && claim.Length == 0))
+        if (name.Length == 0)
         {
-            return call.InvalidArgument("a policy needs a name, and a role, a claim or a scheme; a claim value needs its claim");
+            return Refused(call, RDWebCallResources.Name_Empty, call.Request.Member.Name);
+        }
+
+        if ((role.Length == 0 && claim.Length == 0 && scheme.Length == 0) || (value.Length != 0 && claim.Length == 0))
+        {
+            return Refused(call, RDWebCallResources.Policy_Incomplete, name);
         }
 
         authorization.Policies.Add((name, role, claim, value, scheme));
@@ -461,16 +479,22 @@ internal sealed class RDWebCallProvider(IExtensionRuntime runtime, IRuntimeSessi
     }
 
     // a name the call records, which is required.
-    private static RuntimeSemanticsEvaluationResult Recorded(ExtensionCall call, string name, Action<string> record)
+    private RuntimeSemanticsEvaluationResult Recorded(ExtensionCall call, string name, Action<string> record)
     {
         if (name.Length == 0)
         {
-            return call.InvalidArgument("the name is empty");
+            return Refused(call, RDWebCallResources.Name_Empty, call.Request.Member.Name);
         }
 
         record(name);
         return Success(VBVoidValue.Void);
     }
+
+    // error 5 of a call Program.Run makes, whose description says what to write: the host's startup error shows it. The text quotes a class of the program
+    // or the name a registration is made under, and no other argument, which can be a setting's value.
+    private RuntimeSemanticsEvaluationResult Refused(ExtensionCall call, string format, params object[] values)
+        => runtime.Error(InvalidProcedureCallOrArgument, string.Format(CultureInfo.CurrentUICulture, format, values), Library, call.Request.CallSite,
+            call.Request.Describe());
 
     private RuntimeSemanticsEvaluationResult Made(int statusCode, string location, string detail, VBTypedValue? body)
         => Kept(new RDWebResult(statusCode, location, detail), body);

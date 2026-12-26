@@ -538,50 +538,75 @@ public sealed class RDWebCallProviderTests
     public void ABuilderThatRecordsNothing_RecordsEmptyLists()
         => Assert.AreEqual("""{"services":[],"authentication":[],"policies":[],"filters":[]}""", RecordedBy(Builder()).ToJsonString());
 
+    // AddScoped "IClock", SystemClock: a class's name is its default instance, an object, which stands for its class. Nothing is asked of the object: this
+    // runtime fails a test that let-coerces one, which is what reads a default member. A class named in text is recorded as the text it is.
     [TestMethod]
-    [DataRow("", "Services.MakeClock", DisplayName = "no name")]
-    [DataRow("IClock", "", DisplayName = "no factory")]
-    public void AServiceWithNoNameOrNoFactory_IsError5(string name, string factory)
-        => IsError5("RDWeb.ServiceCollection.AddScoped/method", O(ObjectOf("RDWeb.WebApplicationBuilder.Services/get", O(Builder()))), Text(name),
-            Text(factory));
-
-    // AddScoped IClock, SystemClock: each name is a class's default instance, an object, which stands for its class. Nothing is asked of the object: this
-    // runtime fails a test that let-coerces one, which is what reads a default member. Each argument is a class or a text, whatever the other one is.
-    [TestMethod]
-    public void AServiceNamedByItsClasses_IsRecordedByThem_WithNothingAskedOfTheirObjects()
+    public void AServiceMadeByAClass_IsRecordedByIt_WithNothingAskedOfItsObject()
     {
         var builder = Builder();
         var services = ObjectOf("RDWeb.WebApplicationBuilder.Services/get", O(builder));
 
-        Value("RDWeb.ServiceCollection.AddScoped/method", O(services), ClassNamed("IClock"), ClassNamed("SystemClock"));
+        Value("RDWeb.ServiceCollection.AddScoped/method", O(services), Text("IClock"), ClassNamed("SystemClock"));
         Value("RDWeb.ServiceCollection.AddTransient/method", O(services), Text("IAudit"), ClassNamed("FileAudit"));
-        Value("RDWeb.ServiceCollection.AddSingleton/method", O(services), ClassNamed("IOrders"), Text("Services.MakeOrders"));
-        Value("RDWeb.ServiceCollection.AddScoped/method", O(services), ClassNamed("IPrices", "Shop"), ClassNamed("ListPrices", "Shop"));
+        Value("RDWeb.ServiceCollection.AddSingleton/method", O(services), Text("IOrders"), Text("SqlOrders"));
+        Value("RDWeb.ServiceCollection.AddScoped/method", O(services), Text("IPrices"), ClassNamed("ListPrices", "Shop"));
 
         Assert.AreEqual(
             """[{"name":"IClock","lifetime":"Scoped","class":"SystemClock"},"""
             + """{"name":"IAudit","lifetime":"Transient","class":"FileAudit"},"""
-            + """{"name":"IOrders","lifetime":"Singleton","factory":"Services.MakeOrders"},"""
+            + """{"name":"IOrders","lifetime":"Singleton","factory":"SqlOrders"},"""
             + """{"name":"IPrices","lifetime":"Scoped","class":"Shop.ListPrices"}]""", RecordedBy(builder)["services"]!.ToJsonString());
     }
 
-    // Set cache = New Cache: cache.Size = 10: services.AddSingleton ICache, cache. A machine that serves makes the service itself, so the object is refused
-    // rather than its state lost; the class's own default instance is another object, and is accepted.
+    // AddScoped IClock, SystemClock: the service's name is a class's default instance, and not text. The host shows the error's description, which names
+    // what to write.
     [TestMethod]
     [DataRow("AddTransient")]
     [DataRow("AddScoped")]
     [DataRow("AddSingleton")]
+    public void AServiceNamedByAnObject_IsError5_WhoseDescriptionNamesTheTextToWrite_AndIsNotRecorded(string method)
+    {
+        var builder = Builder();
+        var services = O(ObjectOf("RDWeb.WebApplicationBuilder.Services/get", O(builder)));
+
+        var error = ErrorOf($"RDWeb.ServiceCollection.{method}/method", services, ClassNamed("IClock"), Text("SystemClock"));
+
+        Assert.AreEqual(5, error.ErrorId);
+        StringAssert.Contains(error.Description, "\"IClock\"");
+        Assert.IsEmpty(RecordedBy(builder)["services"]!.AsArray());
+    }
+
+    // Set cache = New Cache: cache.Size = 10: services.AddScoped "ICache", cache. A machine that serves makes the service itself, so the object is refused
+    // rather than its state lost; the class's own default instance is another object, and is accepted.
+    [TestMethod]
+    [DataRow("AddTransient")]
+    [DataRow("AddScoped")]
     public void AServiceGivenAnObjectThatIsNotItsClassesDefaultInstance_IsError5_AndIsNotRecorded(string method)
     {
         var builder = Builder();
         var services = O(ObjectOf("RDWeb.WebApplicationBuilder.Services/get", O(builder)));
         var named = ClassNamed("Cache");
 
-        IsError5($"RDWeb.ServiceCollection.{method}/method", services, ClassNamed("ICache"), ObjectOfClass("Cache").Value);
+        IsError5($"RDWeb.ServiceCollection.{method}/method", services, Text("ICache"), ObjectOfClass("Cache").Value);
 
         Assert.IsEmpty(RecordedBy(builder)["services"]!.AsArray());
-        Value($"RDWeb.ServiceCollection.{method}/method", services, ClassNamed("ICache"), named);
+        Value($"RDWeb.ServiceCollection.{method}/method", services, Text("ICache"), named);
         Assert.HasCount(1, RecordedBy(builder)["services"]!.AsArray());
+    }
+
+    // AddSingleton "IClock", SystemClock and AddSingleton "IClock", New SystemClock: the object is the service, and nothing is asked of it.
+    [TestMethod]
+    [DataRow(true, DisplayName = "a default instance")]
+    [DataRow(false, DisplayName = "New")]
+    public void ASingletonGivenAnObject_IsRecordedAsAnInstanceOfItsClass(bool isDefaultInstance)
+    {
+        var builder = Builder();
+        var services = O(ObjectOf("RDWeb.WebApplicationBuilder.Services/get", O(builder)));
+
+        Value("RDWeb.ServiceCollection.AddSingleton/method", services, Text("IClock"),
+            isDefaultInstance ? ClassNamed("SystemClock") : ObjectOfClass("SystemClock").Value);
+
+        Assert.AreEqual("""[{"name":"IClock","lifetime":"Singleton","instance":"SystemClock"}]""", RecordedBy(builder)["services"]!.ToJsonString());
     }
 
     // Nothing is an object of no class: it is let-coerced to a String, as an argument of a String parameter is, and the error is the coercion's own.
@@ -600,7 +625,7 @@ public sealed class RDWebCallProviderTests
         Assert.AreEqual(91, error.ErrorId);
     }
 
-    // a name and a factory are both required, so a class alone does not compile, as a string alone does not; and a Variant takes the one and the other.
+    // a name and a factory are both required, so one alone does not compile; and a Variant takes a text and an object, so that an object is this library's error.
     [TestMethod]
     public void ARegistration_RequiresItsTwoArguments_EachAVariantByValue()
     {
@@ -614,20 +639,72 @@ public sealed class RDWebCallProviderTests
         }
     }
 
+    // what Program.Run is refused, as the host's startup error shows it: each row is the whole description, so an argument it must not quote, such as a
+    // claim's value or a factory's text, which can be a setting's value, fails it. "New Cache" stands for an object of the class Cache that is not its
+    // default instance, and culture "" for English.
     [TestMethod]
-    [DataRow("", "Admin", "", "", "", DisplayName = "no name")]
-    [DataRow("Admins", "", "", "", "", DisplayName = "neither a role, a claim nor a scheme")]
-    [DataRow("Staff", "Admin", "", "Sales", "Partners", DisplayName = "a claim value without its claim")]
-    public void APolicyItCannotMeet_IsError5(string name, string role, string claim, string value, string scheme)
-        => IsError5("RDWeb.AuthorizationBuilder.AddPolicy/method", O(ObjectOf("RDWeb.WebApplicationBuilder.Authorization/get", O(Builder()))),
-            S(name), S(role), S(claim), S(value), S(scheme));
-
-    [TestMethod]
-    public void AFilterOrASchemeWithNoName_IsError5()
+    [DataRow("", "ServiceCollection.AddScoped", new[] { "ICache", "New Cache" },
+        "AddScoped \"ICache\" is given an object of the class Cache, and RDWeb makes the service from the class: write \"Cache\", in quotes",
+        DisplayName = "an object as factory")]
+    [DataRow("", "ServiceCollection.AddSingleton", new[] { "IClock", "" }, "AddSingleton \"IClock\" needs a factory, and the one it is given is empty",
+        DisplayName = "no factory")]
+    [DataRow("", "ServiceCollection.AddScoped", new[] { "", "factory_Secret" }, "AddScoped needs a name, and the one it is given is empty",
+        DisplayName = "a service with no name")]
+    [DataRow("", "ServiceCollection.AddTransient", new[] { "", "New Cache" }, "AddTransient needs a name, and the one it is given is empty",
+        DisplayName = "no name, and an object as factory")]
+    [DataRow("", "AuthorizationBuilder.AddPolicy", new[] { "", "role_Secret", "claim_Secret", "", "" },
+        "AddPolicy needs a name, and the one it is given is empty", DisplayName = "a policy with no name")]
+    [DataRow("", "AuthorizationBuilder.AddPolicy", new[] { "Admins", "", "", "", "" },
+        "The policy \"Admins\" is incomplete: it needs a role, a claim or a scheme; a claim value needs its claim",
+        DisplayName = "neither a role, a claim nor a scheme")]
+    [DataRow("", "AuthorizationBuilder.AddPolicy", new[] { "Staff", "role_Secret", "", "value_Secret", "scheme_Secret" },
+        "The policy \"Staff\" is incomplete: it needs a role, a claim or a scheme; a claim value needs its claim",
+        DisplayName = "a claim value without its claim")]
+    [DataRow("", "WebApplicationBuilder.UseFilter", new[] { "" }, "UseFilter needs a name, and the one it is given is empty",
+        DisplayName = "a filter with no name")]
+    [DataRow("", "AuthenticationBuilder.JwtBearer", new[] { "" }, "JwtBearer needs a name, and the one it is given is empty",
+        DisplayName = "a JwtBearer scheme with no name")]
+    [DataRow("", "AuthenticationBuilder.OpenIdConnect", new[] { "" }, "OpenIdConnect needs a name, and the one it is given is empty",
+        DisplayName = "an OpenIdConnect scheme with no name")]
+    [DataRow("fr", "ServiceCollection.AddScoped", new[] { "ICache", "New Cache" },
+        "AddScoped \"ICache\" reçoit un objet de la classe Cache, et RDWeb crée le service à partir de la classe : écrivez \"Cache\", entre guillemets",
+        DisplayName = "fr: an object as factory")]
+    [DataRow("fr", "ServiceCollection.AddSingleton", new[] { "IClock", "" }, "AddSingleton \"IClock\" exige une fabrique, et celle qu'il reçoit est vide",
+        DisplayName = "fr: no factory")]
+    [DataRow("fr", "AuthorizationBuilder.AddPolicy", new[] { "Admins", "", "", "", "" },
+        "La stratégie \"Admins\" est incomplète : il lui faut un rôle, une revendication ou un schéma; une valeur de revendication exige sa revendication",
+        DisplayName = "fr: an incomplete policy")]
+    [DataRow("fr", "WebApplicationBuilder.UseFilter", new[] { "" }, "UseFilter exige un nom, et celui qu'il reçoit est vide", DisplayName = "fr: no name")]
+    public void ARegistrationTheLibraryRefuses_IsError5_WhoseDescriptionSaysWhich(string culture, string member, string[] arguments, string description)
     {
-        var builder = Builder();
-        IsError5("RDWeb.WebApplicationBuilder.UseFilter/method", O(builder), S(string.Empty));
-        IsError5("RDWeb.AuthenticationBuilder.JwtBearer/method", O(ObjectOf("RDWeb.WebApplicationBuilder.Authentication/get", O(builder))), S(string.Empty));
+        var builder = O(Builder());
+        var (owner, isService) = (member[..member.IndexOf('.')], member.StartsWith("ServiceCollection.", StringComparison.Ordinal));
+        var receiver = owner switch
+        {
+            "ServiceCollection" => O(ObjectOf("RDWeb.WebApplicationBuilder.Services/get", builder)),
+            "AuthorizationBuilder" => O(ObjectOf("RDWeb.WebApplicationBuilder.Authorization/get", builder)),
+            "AuthenticationBuilder" => O(ObjectOf("RDWeb.WebApplicationBuilder.Authentication/get", builder)),
+            _ => builder,
+        };
+        IRuntimeValue[] given = [.. arguments.Select(argument => !isService ? S(argument)
+            : argument == "New Cache" ? ObjectOfClass("Cache").Value
+            : Text(argument))];
+
+        var previous = System.Globalization.CultureInfo.CurrentUICulture;
+        System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo(culture);
+        VBRuntimeErrorInfo error;
+        try
+        {
+            error = ErrorOf($"RDWeb.{member}/method", [receiver, .. given]);
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentUICulture = previous;
+        }
+
+        Assert.AreEqual(5, error.ErrorId, "error 5, Invalid procedure call or argument");
+        Assert.AreEqual(description, error.Description);
+        Assert.AreEqual("RDWeb", _runtime.Sources[error.ErrorId], "Err.Source is the library");
     }
 
     [TestMethod]

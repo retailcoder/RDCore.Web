@@ -24,7 +24,7 @@ End Function
 |`POST /api/orders/7/lines` with the same body|`"7"`|The body's JSON|No argument|
 
 Argument names match parameters without regard to case, as VBA names do. A parameter that nothing binds gets no argument: an `Optional` parameter is
-missing or takes its default value, and any other is error 449 ([§8.3](rdweb.8.0.json-values.md#83-arguments)).
+missing or takes its default value, and any other answers `400` ([§4.4](#44-values-that-do-not-convert)).
 
 ---
 ## 4.1 Route Values
@@ -48,7 +48,19 @@ The request's query string: `?format=short`.
 ### Runtime Semantics
 
 A query string value binds to the parameter of its name that the route does not bind, as a JSON string. A query string value that names no parameter
-binds nothing. A name given more than once binds its values joined by commas: `?tag=a&tag=b` binds `"a,b"`.
+binds nothing.
+
+A name given more than once depends on the type its parameter is declared as:
+
+|Declared type|Effect of `?id=1&id=2`|
+|---|---|
+|`String` or `Variant`|The values bind joined by commas: `"1,2"`.|
+|Any other type|`400 Bad Request` ([§4.4](#44-values-that-do-not-convert)), and the procedure does not run. An empty value counts: `?id=1&id=` gives two.|
+
+A parameter declared with no type is a `Variant`, unless a `Def` directive or a type character gives it another type.
+
+A route or query string value is text, so it never fills a parameter whose type is a class, `Object`, an array or a user-defined type. The host does
+not start on a `GET` action that needs a value for one ([RDW00010](../diagnostics/rdw00010.md)).
 
 ---
 ## 4.3 Request Body
@@ -76,6 +88,33 @@ The whole body is read before the procedure runs. The `detail` of the problem de
 "The request body of this endpoint is JSON (application/json)." for a `415`, in English or French, by the application's UI culture.
 
 ---
+## 4.4 Values That Do Not Convert
+
+### Runtime Semantics
+
+A request answers `400 Bad Request` with a problem details body, in every environment, and the procedure does not run, when:
+
+- a value does not convert to its parameter's type ([§8.2](rdweb.8.0.json-values.md#82-from-json-to-vba)), or a member of a body's object does not
+  convert to its own;
+- a parameter that is not `Optional` has no value;
+- the query string gives several values to a parameter that is not a `String` or a `Variant` ([§4.2](#42-query-string-values)).
+
+The `detail` is "The value of 'id' is missing or not valid.", in English or French by the application's UI culture, with the parameter's name as the
+procedure declares it. For a body, it names the parameter, not the member. When several values are wrong, it names the first in the order the procedure
+declares its parameters; a parameter the query string gives several values comes before one whose value does not convert. The body has neither the value nor
+the run-time error, and nothing is logged.
+
+The refusal of several query string values comes before the run: no service, filter, factory or `OnRequest` runs, and no kept machine is looked up or made, so the
+answer is not `404` or `409` ([§6.2](rdweb.6.0.machines.md#62-kept-machines)).
+
+These answer `500`, as a run-time error does ([§5.2](rdweb.5.0.responses.md#52-run-time-errors)):
+
+- an error that the program's own code raises as an argument is made, such as in a `Class_Initialize` or a `Property Let`, whatever its number;
+- a parameter of a type that no JSON value converts to ([§9.2](rdweb.9.0.openapi.md#92-schemas)).
+
+A kept machine keeps its state, unless the refused request is the one that made it ([§6.2](rdweb.6.0.machines.md#62-kept-machines)).
+
+---
 ## Implementation
 
 |Type or member|Role|
@@ -91,7 +130,9 @@ The whole body is read before the procedure runs. The `detail` of the problem de
 |---|---|
 |Route values bind as strings, decoded, without regard to case|`RDWebEndpointsHostingTests.TheRouteValues_BindTheirParameters_AsStrings`|
 |A query string value binds the parameter of its name; one that names none binds nothing; a parameter nothing binds gets no argument|`RDWebEndpointsHostingTests.AQueryStringValue_BindsTheParameterOfItsName_AndAParameterNothingBinds_GetsNoArgument`|
-|A query string name given twice binds its values joined by commas|`RDWebEndpointsHostingTests.AQueryStringNameGivenTwice_BindsItsValuesJoinedByCommas`|
+|A query string name given twice binds its values joined by commas to a `String`, a `Variant` or a parameter with no type; one value with a comma binds any type|`RDWebEndpointsHostingTests.SeveralValuesForText_AndOneValueForAnyType_ReachTheProcedure`|
+|A query string name given twice answers `400` for a parameter of any other type, and runs nothing|`RDWebEndpointsHostingTests.SeveralValuesForAParameterThatHoldsOne_AnswerBadRequest_NamingIt_AndRunNothing`, and in RD-VBA `RDWebHostedControllerTests.AValueThatDoesNotFit_AnswersBadRequest_NamingItsParameter`|
+|Several values that the route or the body replaces are not refused, and the first declared of several refused parameters is named|`RDWebEndpointsHostingTests.OnlyTheParametersTheQueryStringBinds_AreRefusedForSeveralValues_TheFirstDeclaredIsNamed`|
 |The body binds the body parameter as the JSON it holds|`RDWebEndpointsHostingTests.APostedJsonBody_BindsTheBodyParameter_AsTheJsonItHolds`|
 |The body binds the parameter `'@FromBody` names; the query string binds the others|`RDWebEndpointsHostingTests.APostedJsonBody_BindsTheParameterFromBodyNames_AndTheQueryStringStillBindsTheOthers`|
 |The body replaces a query string value of the same name|`RDWebEndpointsHostingTests.APostedJsonBody_ReplacesAQueryStringValueOfTheSameName`|
@@ -101,3 +142,5 @@ The whole body is read before the procedure runs. The `detail` of the problem de
 |Any other JSON reaches the procedure as it was sent|`RDWebEndpointsHostingTests.ABodyThatCanBeReadWhole_ReachesTheProcedureAsItWasSent`|
 |A request whose body stops arriving ends as it failed, not as a `400`|`RDWebEndpointsHostingTests.ABodyThatStopsArriving_EndsTheRequestAsItFailed_AndRunsNothing`|
 |A body that is not JSON answers `415` and runs nothing|`RDWebEndpointsHostingTests.APostedBodyThatIsNotJson_AnswersUnsupportedMediaType_AndRunsNothing`|
+|A refused argument answers `400`, naming its parameter, with nothing else of the error, and is not logged|`RDWebFailureResponseTests.ARefusedArgument_AnswersBadRequest_NamingItsParameter_AndNothingElseOfTheError`|
+|In RD-VBA, a value that is missing or does not convert answers `400`, and an error hook is not asked|`RDWebHostedControllerTests.AValueThatDoesNotFit_AnswersBadRequest_NamingItsParameter`|

@@ -61,9 +61,16 @@ public static class RDWebDiagnostics
 
     /// <summary>
     /// <c>RDW00009</c>: in a module that serves an endpoint, an <c>'@Authorize</c> with an argument after a policy left out, with a malformed name, that
-    /// protects no endpoint, or named in the text after another annotation (<see cref="IllegalAuthorizeAnalyzer"/>,
-    /// <see cref="IllegalAuthorizeInFileOfBlocksAnalyzer"/>).
+    /// protects no endpoint, that is written with <c>'@Controller</c> directly above an action, whose controller has <c>'@AllowAnonymous</c>, or that is
+    /// named in the text after another annotation (<see cref="IllegalAuthorizeAnalyzer"/>, <see cref="IllegalAuthorizeInFileOfBlocksAnalyzer"/>).
     /// The host refuses the program at startup.
     /// </summary>
     public static RDCoreDiagnosticCode IllegalAuthorize { get; } = new(Prefix, 9);
+
+    /// <summary>
+    /// <c>RDW00011</c>: a call of <c>AddScoped</c>, <c>AddTransient</c> or <c>AddSingleton</c> names a class or a function that the program does not have or
+    /// that does not give the service, or a class whose <c>Create</c> has no default instance to run on, does not name the service with text, or gives
+    /// <c>AddSingleton</c> an object of a class with variables of its own (<see cref="ServiceRegistrationAnalyzer"/>).
+    /// </summary>
+    public static RDCoreDiagnosticCode UnmakeableServiceRegistration { get; } = new(Prefix, 11);
 }

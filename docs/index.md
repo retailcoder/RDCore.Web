@@ -36,14 +36,14 @@ End Function
 |---|---|
 |Endpoints from `'@Controller` and the HTTP method annotations: `'@HttpGet`, `'@HttpPost`, `'@HttpPut`, `'@HttpPatch`, `'@HttpDelete`, `'@HttpHead` and `'@HttpOptions`, each with the route under the controller's|Works: read from a module's parse.|
 |Binding: route values and query string values into the parameters of their names; the JSON body of a `POST`, a `PUT` or a `PATCH` into the parameter `'@FromBody` names, else the first one its route does not bind, and of a `DELETE` into the parameter `'@FromBody` names only|Works.|
-|Responses: the procedure's value as JSON (`200`), no value (`204`), a run-time error as `500` with problem details, and the [results](specs/rdweb.5.0.responses.md#54-results) of `RDWeb.Results`, such as `Status(404, "No order 7.")`|Works.|
+|Responses: the procedure's value as JSON (`200`), no value (`204`), a value that does not fit its parameter as `400`, a run-time error as `500`, each with problem details, and the [results](specs/rdweb.5.0.responses.md#54-results) of `RDWeb.Results`, such as `Status(404, "No order 7.")`|Works.|
 |A pool of machines, each running one request at a time: it grows to its maximum, resets each machine after each request, and recycles a machine after a set number of requests|Works.|
 |Kept machines: a machine for each key of a controller with `'@KeptMachine`, made by `'@NewMachine` and never reset between its requests|Works.|
 |Services and startup: `Program.Run`, `'@Service` classes, the factories of controllers with a default instance, and filters|Works.|
 |JSON values: objects of the workspace's classes, typed arrays and `Collection`, and the `RDJson` library for VBA code|Works, in an endpoint's arguments and value, and in VBA code.|
 |Databases: constant SQL on a PostgreSQL database of the host's configuration, its values given by `@Name`, through [`RDWeb.Databases`](specs/rdweb.11.0.databases.md)|Works.|
 |The [OpenAPI document](specs/rdweb.9.0.openapi.md) at `/openapi/v1.json`, and its Swagger UI page at `/swagger`|Works, by default in the Development environment.|
-|The [diagnostics](diagnostics/rdw00001.md) `RDW00001` to `RDW00009`, each with its page|Works in an RDCore platform that loads the RDWeb extension.|
+|The `RDW` [diagnostics](diagnostics/rdw00001.md), each with its page|Works in an RDCore platform that loads the RDWeb extension.|
 |The host: the program of a composition (`--RDWeb:Composition`), its endpoints, the files of its web root, and the external host of its own machines|Works.|
 |A public site: HTML pages at clean addresses, your own `404` page, long caching for a folder of the web root ([static files](specs/rdweb.7.0.hosting.md#75-static-files)), and your own [response headers](specs/rdweb.7.0.hosting.md#76-response-headers)|Works, when the host's configuration asks for them.|
 

@@ -123,7 +123,10 @@ public sealed class RDWebHostApplication : IAsyncDisposable
     /// <exception cref="RDWebStartupException">
     /// <c>Program.Run</c> did not complete, or a factory, a filter or a service cannot be made with the services there are; an authentication scheme of
     /// the configuration, or the schemes and policies <c>Program.Run</c> names, cannot be served; a known proxy is not an IP address; a header of
-    /// <c>RDWeb:ResponseHeaders</c> cannot be sent; or <c>RDWeb:StaticFiles:ImmutableFolder</c> is the web root itself.
+    /// <c>RDWeb:ResponseHeaders</c> cannot be sent; <c>RDWeb:StaticFiles:ImmutableFolder</c> is the web root itself; an annotation's arguments do not
+    /// match its declaration, the text left over after one names one of RDWeb's, or an <c>'@Authorize</c> is illegal; an action that <c>'@HttpGet</c>
+    /// serves has a parameter that no address can give a value to (<c>RDW00010</c>); or a block of the program is a <c>Partial</c> module, which RDWeb does
+    /// not support.
     /// </exception>
     public static Task<RDWebHostApplication> CreateAsync(WebApplicationOptions options, CancellationToken cancellationToken)
         => CreateAsync(options, ComposedProgramFile.LoadAsync, cancellationToken);
@@ -191,6 +194,7 @@ public sealed class RDWebHostApplication : IAsyncDisposable
                 },
                 cancellationToken);
             var endpoints = RDWebEndpointReader.Read(program);
+            await RDWebClassParameters.CheckAsync(program, cancellationToken);
 
             // the services, Program.Run and every endpoint's run come before any machine of the pool, so that a program that cannot be served makes none.
             var modules = RDWebProgramModules.Of(program);
@@ -222,7 +226,8 @@ public sealed class RDWebHostApplication : IAsyncDisposable
 
             pool = await RDWebMachinePool.StartAsync(program, app.Configuration.GetSection(PoolSection).Get<RDWebMachinePoolOptions>() ?? new(),
                 cancellationToken, logger: app.Services.GetRequiredService<ILogger<RDWebMachinePool>>());
-            var kept = new RDWebKeptMachines(program, app.Configuration.GetSection(KeptMachinesSection).Get<RDWebKeptMachinesOptions>() ?? new());
+            var kept = new RDWebKeptMachines(program, app.Configuration.GetSection(KeptMachinesSection).Get<RDWebKeptMachinesOptions>() ?? new(),
+                logger: app.Services.GetRequiredService<ILogger<RDWebKeptMachines>>());
             RDWebMetrics.Register(app.Services.GetRequiredService<IMeterFactory>(), pool, kept);
             app.MapRDWebEndpoints(endpoints, pool, kept, dispatches);
             if (app.Configuration.GetValue(OpenApiKey, defaultValue: app.Environment.IsDevelopment()))

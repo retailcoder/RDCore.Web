@@ -4,7 +4,9 @@ using RDCore.SDK.Model.AST.Abstract;
 using RDCore.SDK.Model.AST.Declarations;
 using RDCore.SDK.Runtime.Hosting;
 using RDCore.SDK.Workspace;
+using RDCore.Web.Hosting;
 using System.Collections.Immutable;
+using System.Globalization;
 
 namespace RDCore.Web.Endpoints;
 
@@ -36,7 +38,8 @@ public static class RDWebEndpointReader
     /// (<see cref="RDWebAnnotations"/>): one missing, one not written as its parameter takes it, such as a number where a name is, or text left over
     /// after it. Or any annotation written in a module that serves an endpoint, attached or not, whichever extension declares it, when the text left over
     /// after it names one of RDWeb's, which nothing reads there. Or an <c>'@Authorize</c> in such a module whose name is written with a type character or in
-    /// brackets, that has an argument after a policy left out or blank, or that is attached to neither the module nor a procedure that serves an endpoint.
+    /// brackets, that has an argument after a policy left out or blank, that is attached to neither the module nor a procedure that serves an endpoint, that
+    /// is written with <c>'@Controller</c> directly above an action, or whose controller has <c>'@AllowAnonymous</c>.
     /// </exception>
     public static ImmutableArray<RDWebEndpoint> Read(ModuleParseResult parse, string moduleName) => Read(parse, moduleName, isProgramModule: null, blocks: []);
 
@@ -83,16 +86,48 @@ public static class RDWebEndpointReader
     /// <exception cref="Hosting.RDWebStartupException">
     /// An annotation's arguments do not match its declaration, the text left over after one names one of RDWeb's, or an <c>'@Authorize</c> is illegal
     /// (<see cref="Read(ModuleParseResult, string)"/>). In a file that has a block that serves an endpoint, an <c>'@Authorize</c> of the
-    /// file's own module, written or named in such text, is illegal too when that module serves none, and always on that block's header line.
+    /// file's own module, written or named in such text, is illegal too when that module serves none, and always on that block's header line. Or a block of
+    /// the program is a <c>Partial</c> module, which RDWeb does not support.
     /// </exception>
     public static ImmutableArray<RDWebEndpoint> Read(IComposedProgram program)
     {
         ArgumentNullException.ThrowIfNull(program);
+        RefusePartialModules(program);
+        return [.. ModulesOf(program).SelectMany(module => Read(module.Parse, module.Name, module.IsProgramModule,
+            module.Address == module.Document.File ? BlocksOf(module.Document) : []))];
+    }
+
+    // every module of the program's documents that has a parse and a name, each with what says whether a name is one of the program's modules.
+    internal static IEnumerable<(RDCoreDocument Document, Uri Address, ModuleParseResult Parse, string Name, Func<string, bool> IsProgramModule)> ModulesOf(
+        IComposedProgram program)
+    {
         var names = program.Documents.SelectMany(document => document.ModuleUris.Select(document.NameOf)).OfType<string>()
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return [.. program.Documents.SelectMany(document => document.ModuleUris.SelectMany(module
-            => document.ParseOf(module) is { } parse && document.NameOf(module) is { } name
-                ? Read(parse, name, names.Contains, module == document.File ? BlocksOf(document) : []) : []))];
+        Func<string, bool> isProgramModule = names.Contains;
+        foreach (var document in program.Documents)
+        {
+            foreach (var address in document.ModuleUris)
+            {
+                if (document.ParseOf(address) is { } parse && document.NameOf(address) is { } name)
+                {
+                    yield return (document, address, parse, name, isProgramModule);
+                }
+            }
+        }
+    }
+
+    // a block whose header writes Partial, whatever it holds: each block is read as a whole module here. The message has the file's name without its folder,
+    // which is one of the computer that composed the program.
+    private static void RefusePartialModules(IComposedProgram program)
+    {
+        foreach (var document in program.Documents)
+        {
+            if (document.Parse.BlockModules.FirstOrDefault(block => block.IsPartial) is { } partial)
+            {
+                throw new RDWebStartupException(string.Format(CultureInfo.CurrentUICulture, RDWebResources.Startup_PartialModule,
+                    Uri.UnescapeDataString(document.File.Segments[^1]), partial.Name));
+            }
+        }
     }
 
     private static IEnumerable<ModuleParseResult> BlocksOf(RDCoreDocument document)
@@ -131,7 +166,7 @@ public static class RDWebEndpointReader
                 yield return new RDWebAction(moduleName, controllerRoute, procedure, methods, body, keptMachineKey, makesMachine, isProgramModule,
                     parse.GetMemberDescription(procedure.Name), controllerDescription,
                     [.. both.Where(annotation => annotation.IsNamed(RDWebAnnotations.Authorize))],
-                    both.Any(annotation => annotation.IsNamed(RDWebAnnotations.AllowAnonymous)), [.. annotations]);
+                    both.Any(annotation => annotation.IsNamed(RDWebAnnotations.AllowAnonymous)), [.. annotations]) { Module = module };
             }
         }
     }
