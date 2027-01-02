@@ -14,10 +14,11 @@ module of a program.
 The RDWeb extension declares these annotations in its manifest, with a description of each one and of its argument in English and French: the platform
 knows them, and where each one is legal, without starting the extension.
 
-An argument is a string literal or a name, and the two are the same: `'@HttpGet orders` is `'@HttpGet("orders")`. A route with a
-`/`, a `{` or a `-` is no name and takes quotation marks: `'@Controller "api/orders"`. An argument past an annotation's last parameter is ignored: `'@HttpGet("orders", "more")` is `'@HttpGet("orders")`. A comment after an annotation starts with a colon:
-`'@AllowAnonymous : temporary`. The host refuses to start on an annotation whose required argument is left out, or is written as a number or an
-expression, and on one that other text follows without the colon ([§7.3](rdweb.7.0.hosting.md#73-the-request-dispatch)).
+An argument is a string literal or a name, and the two are the same: `'@HttpGet orders` is `'@HttpGet("orders")`. A route with a `/`, a `{` or a `-` is no
+name and takes quotation marks: `'@Controller "api/orders"`. An argument past an annotation's last parameter is ignored: `'@HttpGet("orders", "more")` is
+`'@HttpGet("orders")`. A comment after an annotation starts with a colon: `'@AllowAnonymous : temporary`. The host refuses to start on an annotation whose
+required argument is left out, or is written as a number or an expression, and on one that other text follows without the colon
+([§7.3](rdweb.7.0.hosting.md#73-the-request-dispatch)).
 
 Nothing reads an annotation written in such text: `'@Description "The orders" needs @Authorize "Admins"` would leave an endpoint open. In a module that
 serves an endpoint, the host refuses to start when the text names one of the annotations below, on any line of the module and after any annotation,
